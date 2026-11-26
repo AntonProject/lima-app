@@ -257,7 +257,7 @@ void main() {
         ),
       );
       expect(orders.calculationCalls, 1);
-      expect(orders.alreadyCalculated, isFalse);
+      expect(orders.alreadyCalculated, isTrue);
       expect(orders.sent!.single.salePrice, 130);
     },
   );

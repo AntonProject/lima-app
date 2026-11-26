@@ -444,7 +444,7 @@ void main() {
   });
 
   test(
-    'calculates list prices with the selected margin before order submit',
+    'keeps chosen terms and does not reprice on submit, like the web',
     () async {
       final repository = _FakePharmacyOrderRepository();
       final viewModel = PharmacyOrderViewModel(
@@ -469,11 +469,11 @@ void main() {
 
       expect(result.status, PharmacyOrderSubmissionStatus.sent);
       expect(repository.submittedTerms?.marginId, 22);
-      expect(repository.submittedPricesAlreadyCalculated, isFalse);
+      expect(repository.submittedPricesAlreadyCalculated, isTrue);
     },
   );
 
-  test('uses calculated prices for both list and unpriced lines', () async {
+  test('keeps list prices and prices only unpriced lines, like the web', () async {
     final viewModel = PharmacyOrderViewModel(
       const _FakeDrugCatalogueRepository([]),
       SubmitPharmacyOrder(
@@ -518,15 +518,15 @@ void main() {
 
     await viewModel.refreshCalculatedPrices();
 
-    expect(viewModel.state.drugs[11]?.price, 250);
+    expect(viewModel.state.drugs[11]?.price, 100);
     expect(viewModel.state.drugs[22]?.price, 250);
     expect(viewModel.state.isActionLocked, isFalse);
 
     final preview = await viewModel.calculateSelectedPricing();
-    expect(preview?.lines.map((line) => line.salePrice), [250, 250]);
+    expect(preview?.lines.map((line) => line.salePrice), [100, 250]);
   });
 
-  test('recalculates lines even when every line has a list price', () async {
+  test('skips calculation when every line has a list price, like the web', () async {
     final repository = _FakePharmacyOrderRepository()..calculatedPrice = 250;
     final viewModel = PharmacyOrderViewModel(
       const _FakeDrugCatalogueRepository([]),
@@ -561,8 +561,8 @@ void main() {
 
     await viewModel.refreshCalculatedPrices();
 
-    expect(viewModel.state.drugs[11]?.price, 250);
-    expect(repository.calculationCalls, 1);
+    expect(viewModel.state.drugs[11]?.price, 100);
+    expect(repository.calculationCalls, 0);
     expect(viewModel.state.isActionLocked, isFalse);
   });
 
