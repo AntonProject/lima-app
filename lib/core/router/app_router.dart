@@ -204,6 +204,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             fallbackLocation: '/knowledge/drug/$drugId',
             child: MaterialViewerScreen(
               drugId: drugId,
+              reportViewedDocuments: state.extra == true,
               initialIndex:
                   int.tryParse(state.uri.queryParameters['index'] ?? '') ?? 0,
             ),
@@ -426,6 +427,9 @@ final routerProvider = Provider<GoRouter>((ref) {
                             isLpuBooking:
                                 state.uri.queryParameters['bookingSource'] ==
                                 'lpu',
+                            routeData: state.extra is PharmacyOrderRouteData
+                                ? state.extra as PharmacyOrderRouteData
+                                : null,
                           );
                         },
                       ),

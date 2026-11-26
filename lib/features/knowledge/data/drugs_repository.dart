@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/db/local_database.dart';
 import '../../../core/models/models.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/remote_api_service.dart';
 import '../../../core/services/material_cache_service.dart';
 import '../domain/repositories/drug_catalogue_repository.dart';
 import '../domain/repositories/knowledge_repository.dart';
@@ -17,35 +18,110 @@ class DrugsRepositoryImpl
     implements DrugCatalogueRepository, KnowledgeRepository {
   final LocalDatabase _db;
   final ApiClient _apiClient;
+  final RemoteApiService _remoteApi;
 
-  DrugsRepositoryImpl(this._db, this._apiClient);
+  DrugsRepositoryImpl(this._db, this._apiClient, this._remoteApi);
+
+  @override
+  Stream<Set<String>> get changes => _db.changes;
 
   Future<List<Map<String, dynamic>>> getDrugs({
     String? query,
     bool onlyWithPositivePrice = true,
     bool onlyWithDocuments = false,
+    bool onlyCatalogueBindings = false,
   }) => _db.getDrugs(
     query: query,
     onlyWithPositivePrice: onlyWithPositivePrice,
     onlyWithDocuments: onlyWithDocuments,
+    onlyCatalogueBindings: onlyCatalogueBindings,
   );
 
   @override
-  Future<List<Drug>> getOrderDrugs() async {
+  Future<List<Drug>> getOrderDrugs({
+    int? organizationId,
+    bool offline = false,
+  }) async {
+    if (!offline) {
+      try {
+        final loaded = await _remoteApi.getStockPriceListDrugs(
+          organizationId: organizationId,
+        );
+        if (organizationId != null) {
+          try {
+            await cachePharmacyStock(organizationId, loaded);
+          } catch (_) {
+            // A local cache write failure must not hide a successful live list.
+          }
+        }
+        return loaded;
+      } catch (_) {
+        // Keep the cached order catalogue available when the server cannot be
+        // reached; online responses remain authoritative, including an empty one.
+      }
+    }
+    if (organizationId != null) {
+      final cached = await getCachedPharmacyStock(organizationId);
+      if (cached.isNotEmpty) return cached;
+    }
     final rows = await getDrugs();
     return rows.map(_mapOrderDrug).whereType<Drug>().toList(growable: false);
   }
+
+  @override
+  Future<List<Drug>> getCachedPharmacyStock(int organizationId) async {
+    final rows = await _db.getPharmacyPriceLots(organizationId);
+    return rows
+        .map(
+          (row) => _mapOrderDrug({
+            ...row,
+            'id': row['drug_id'],
+            'current_stock_id': row['stock_id'],
+          }),
+        )
+        .whereType<Drug>()
+        .toList(growable: false);
+  }
+
+  @override
+  Future<void> cachePharmacyStock(int organizationId, List<Drug> drugs) =>
+      _db.replacePharmacyPriceLots(
+        organizationId: organizationId,
+        lots: drugs
+            .map(
+              (drug) => <String, dynamic>{
+                'id': drug.id,
+                'binding_drug_id': drug.bindingDrugId,
+                'dictionary_drug_id': drug.dictionaryDrugId,
+                'name': drug.name,
+                'manufacturer': drug.manufacturer,
+                'price': drug.price,
+                'serial_number': drug.serialNumber,
+                'expiry_date': drug.expiryDate,
+                'main_stock': drug.mainStock,
+                'stock': drug.stock,
+                'remains_stock': drug.remainsStock,
+                'current_stock_id': drug.currentStockId,
+                'units_per_package': drug.unitsPerPackage,
+                'has_list_price': drug.hasListPrice,
+                'image_url': drug.imageUrl,
+              },
+            )
+            .toList(growable: false),
+      );
 
   @override
   Future<List<Drug>> getKnowledgeDrugs({
     String? query,
     bool onlyWithPositivePrice = true,
     bool onlyWithDocuments = false,
+    bool onlyCatalogueBindings = false,
   }) async {
     final rows = await getDrugs(
       query: query,
       onlyWithPositivePrice: onlyWithPositivePrice,
       onlyWithDocuments: onlyWithDocuments,
+      onlyCatalogueBindings: onlyCatalogueBindings,
     );
     return rows.map(_mapOrderDrug).whereType<Drug>().toList(growable: false);
   }
@@ -80,6 +156,7 @@ class DrugsRepositoryImpl
       documentsCount: _toInt(row['documents_count']) ?? 0,
       currentStockId: _toInt(row['current_stock_id']),
       bindingDrugId: _toInt(row['binding_drug_id']),
+      dictionaryDrugId: _toInt(row['dictionary_drug_id']),
       imageUrl: _localImagePath(row),
       cachedImagePath: row['image_cached_path']?.toString(),
       unitsPerPackage: _toInt(row['units_per_package']),
@@ -123,6 +200,10 @@ class DrugsRepositoryImpl
     final rows = await getDrugMaterials(drugId);
     return rows.map(_mapMaterial).toList(growable: false);
   }
+
+  @override
+  Future<void> updateMaterialCachedPath(int materialId, String localPath) =>
+      _db.updateMaterialCachedPath(materialId, localPath);
 
   @override
   Future<void> clearMaterialsCache() async {
@@ -181,6 +262,7 @@ final drugsRepositoryProvider = Provider<DrugsRepositoryImpl>((ref) {
   return DrugsRepositoryImpl(
     ref.watch(localDatabaseProvider),
     ref.watch(apiClientProvider),
+    ref.watch(remoteApiServiceProvider),
   );
 });
 

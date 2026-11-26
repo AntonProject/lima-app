@@ -11,10 +11,12 @@ import 'package:lima/core/widgets/app_widgets.dart';
 import 'package:lima/core/i18n/app_i18n.dart';
 import 'package:lima/features/auth/providers/auth_provider.dart';
 import 'package:lima/features/visits/models/history_records.dart';
+import 'package:lima/features/visits/domain/entities/pharmacy_order.dart';
 import 'package:lima/features/visits/providers/pharmacy_order_provider.dart';
 import 'package:lima/features/visits/providers/specification_document_provider.dart';
 import 'package:lima/core/models/client_contract.dart';
 import 'package:lima/core/models/order_term_option.dart';
+import 'package:lima/core/network/remote_api_service.dart';
 
 Future<void> showVisitDetailDialog(
   BuildContext context, {
@@ -997,7 +999,7 @@ class _VisitDetailSheetState extends ConsumerState<_VisitDetailSheet> {
         }
         final data = SpecificationData(
           orderId: int.tryParse(visit.id),
-          date: DateTime.now(),
+          date: SpecificationExportService.dateFromHistory(visit.date),
           seller: _sellerCompanyName,
           buyer: visit.org,
           items: _specificationItems(),
@@ -1028,6 +1030,10 @@ class _VisitDetailSheetState extends ConsumerState<_VisitDetailSheet> {
   }
 
   Future<void> _showStatusHistoryDialog() async {
+    final visitId = int.tryParse(visit.id);
+    final eventsFuture = visitId == null
+        ? Future<List<Map<String, dynamic>>>.value(const [])
+        : ref.read(remoteApiServiceProvider).getOrderStatusTracker(visitId);
     await showModalBottomSheet<void>(
       context: context,
       useRootNavigator: true,
@@ -1056,7 +1062,7 @@ class _VisitDetailSheetState extends ConsumerState<_VisitDetailSheet> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: Text(
-                context.l10n.t('status'),
+                context.l10n.t('historyField'),
                 style: GoogleFonts.manrope(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
@@ -1066,47 +1072,61 @@ class _VisitDetailSheetState extends ConsumerState<_VisitDetailSheet> {
             ),
             const Divider(height: 1, color: AppColors.divider),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 10,
-                      height: 10,
-                      margin: const EdgeInsets.only(top: 6),
-                      decoration: const BoxDecoration(
-                        color: AppColors.primary,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            visit.orderStatus,
-                            style: GoogleFonts.manrope(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${visit.date}, ${visit.medicalRep}',
-                            style: GoogleFonts.manrope(
-                              fontSize: 14,
-                              color: AppColors.secondaryText,
-                              fontStyle: FontStyle.italic,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+              child: FutureBuilder<List<Map<String, dynamic>>>(
+                future: eventsFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  final events = snapshot.data ?? const [];
+                  if (events.isEmpty) {
+                    return ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        _statusHistoryEvent(
+                          title: visit.orderStatus,
+                          date: visit.date,
+                          user: visit.medicalRep,
+                        ),
+                      ],
+                    );
+                  }
+                  return ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: events.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final event = events[index];
+                      String value(List<String> keys) {
+                        for (final key in keys) {
+                          final candidate = event[key];
+                          if (candidate is String &&
+                              candidate.trim().isNotEmpty) {
+                            return candidate.trim();
+                          }
+                          if (candidate is num) return '$candidate';
+                        }
+                        return '';
+                      }
+
+                      String orFallback(String current, String fallback) =>
+                          current.isEmpty ? fallback : current;
+
+                      return _statusHistoryEvent(
+                        title: orFallback(
+                          value(['order_status_name', 'status_name', 'status']),
+                          visit.orderStatus,
+                        ),
+                        date: orFallback(
+                          value(['created_at', 'changed_at', 'date']),
+                          visit.date,
+                        ),
+                        user: value(['user_name', 'changed_by_name', 'user']),
+                        comment: value(['comment', 'description']),
+                      );
+                    },
+                  );
+                },
               ),
             ),
             Padding(
@@ -1147,21 +1167,166 @@ class _VisitDetailSheetState extends ConsumerState<_VisitDetailSheet> {
     );
   }
 
+  Widget _statusHistoryEvent({
+    required String title,
+    required String date,
+    required String user,
+    String comment = '',
+  }) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: AppColors.divider),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          margin: const EdgeInsets.only(top: 5),
+          decoration: const BoxDecoration(
+            color: AppColors.primary,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: GoogleFonts.manrope(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                [date, user].where((value) => value.isNotEmpty).join(' · '),
+                style: GoogleFonts.manrope(
+                  fontSize: 13,
+                  color: AppColors.secondaryText,
+                ),
+              ),
+              if (comment.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  comment,
+                  style: GoogleFonts.manrope(
+                    fontSize: 13,
+                    color: AppColors.primaryText,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
   Future<void> _editPaymentTerms() async {
+    final statusCode = _orderStatusCode();
+    if (statusCode != null && statusCode > 1) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(visit.orderStatus)));
+      return;
+    }
     final updated = await _showBookingTerms();
     if (updated == null || !mounted) return;
-    setState(() {
-      _prepayment = updated.prepayment;
-      _buyerType = updated.buyerType;
-      _contractId = updated.contractId;
-    });
+    await _openHistoricalOrder(updated);
+  }
+
+  Future<void> _openHistoricalOrder(PaymentTermsSelection selection) async {
+    final pharmacyId = visit.orgId;
+    final visitId = int.tryParse(visit.id);
+    if (pharmacyId == null || visitId == null) return;
+    final routeLines = visit.orderItems
+        .where((item) => item.quantity > 0 && item.currentStockId != null)
+        .map(
+          (item) => PharmacyOrderRouteLine(
+            id: item.bindingDrugId ?? item.drugId ?? item.currentStockId!,
+            name: item.name,
+            manufacturer: item.manufacturer,
+            price: item.total / item.quantity,
+            marginPercent: item.marginPercent,
+            serialNumber: item.serialNumber,
+            expiryDate: item.expiryDate,
+            currentStockId: item.currentStockId,
+            bindingDrugId: item.bindingDrugId ?? item.drugId,
+            dictionaryDrugId: item.dictionaryDrugId,
+            quantity: item.quantity,
+          ),
+        )
+        .toList(growable: false);
+    if (routeLines.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.t('orderItemsUnavailable'))),
+      );
+      return;
+    }
+    final companyId = ref.read(authProvider).user?.companyId;
+    final option = selection.pricingTerms;
+    final terms = option == null
+        ? null
+        : PharmacyOrderPricingTerms(
+            companyId: ref.read(authProvider).user?.companyId,
+            paymentVariantId: 1,
+            marginId: option.marginId,
+            prepaymentPercent: selection.prepayment,
+            contractId: selection.contractId,
+            isWholesaler: selection.buyerType == 1,
+          );
+    final routeData = PharmacyOrderRouteData(
+      lines: routeLines,
+      prepaymentPercent: selection.prepayment,
+      buyerType: selection.buyerType,
+      pricingTerms: terms,
+      contractId: selection.contractId,
+      sourceVisitId: visitId,
+    );
+    Navigator.pop(context);
+    context.push(
+      Uri(
+        path: '/visits/pharmacy/detail/$pharmacyId/type/order',
+        queryParameters: {
+          'name': visit.org,
+          'prepayment': '${selection.prepayment}',
+          'buyerType': '${selection.buyerType}',
+          if (terms != null) 'marginId': '${terms.marginId}',
+          if (terms != null) 'paymentVariantId': '${terms.paymentVariantId}',
+          if (companyId != null) 'companyId': '$companyId',
+          if (selection.contractId != null)
+            'contractId': '${selection.contractId}',
+          if (_isLpuOrder) 'bookingSource': 'lpu',
+        },
+      ).toString(),
+      extra: routeData,
+    );
+  }
+
+  int? _orderStatusCode() {
+    try {
+      final raw = jsonDecode(visit.rawJson);
+      if (raw is! Map) return null;
+      final value = raw['order_status'];
+      if (value is num) return value.toInt();
+      return int.tryParse('${value ?? ''}');
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<PaymentTermsSelection?> _showBookingTerms() async {
     try {
       await _loadBookingOptions();
       if (!mounted) return null;
-      return showPaymentTypeDialog(
+      return await showPaymentTypeDialog(
         context,
         terms: _bookingTerms,
         prepaymentEnabled: _prepaymentEnabled,
@@ -1211,13 +1376,18 @@ class _VisitDetailSheetState extends ConsumerState<_VisitDetailSheet> {
   }
 
   Future<void> _showRatingDialog() async {
-    await showModalBottomSheet<void>(
+    final saved = await showModalBottomSheet<bool>(
       context: context,
       useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => const _OrderRatingSheet(),
+      builder: (_) => _OrderRatingSheet(visitId: int.tryParse(visit.id)),
     );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(context.l10n.t('ratingSaved'))));
+    }
   }
 
   Widget _sectionLabel(String text) {
@@ -1807,18 +1977,47 @@ class _EditPaymentSheetState extends State<_EditPaymentSheet> {
   }
 }
 
-class _OrderRatingSheet extends StatefulWidget {
-  const _OrderRatingSheet();
+class _OrderRatingSheet extends ConsumerStatefulWidget {
+  final int? visitId;
+
+  const _OrderRatingSheet({required this.visitId});
 
   @override
-  State<_OrderRatingSheet> createState() => _OrderRatingSheetState();
+  ConsumerState<_OrderRatingSheet> createState() => _OrderRatingSheetState();
 }
 
-class _OrderRatingSheetState extends State<_OrderRatingSheet> {
+class _OrderRatingSheetState extends ConsumerState<_OrderRatingSheet> {
   int _efficiency = 0;
   int _politeness = 0;
   int _speed = 0;
   final TextEditingController _commentCtrl = TextEditingController();
+  bool _isSaving = false;
+
+  Future<void> _save() async {
+    final visitId = widget.visitId;
+    if (visitId == null || _isSaving) return;
+    setState(() => _isSaving = true);
+    try {
+      await ref
+          .read(remoteApiServiceProvider)
+          .rateOrderVisit(
+            visitId: visitId,
+            efficiencyOfWork: _efficiency.clamp(1, 5).toInt(),
+            operatorPoliteness: _politeness.clamp(1, 5).toInt(),
+            deliverySpeed: _speed.clamp(1, 5).toInt(),
+            comment: _commentCtrl.text.trim(),
+          );
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${context.l10n.t('ratingSaveFailed')}: $error'),
+        ),
+      );
+      setState(() => _isSaving = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -1921,7 +2120,7 @@ class _OrderRatingSheetState extends State<_OrderRatingSheet> {
                     SizedBox(
                       width: 120,
                       child: ElevatedButton(
-                        onPressed: () => Navigator.pop(context),
+                        onPressed: _isSaving ? null : _save,
                         style: ElevatedButton.styleFrom(
                           minimumSize: const Size(double.infinity, 48),
                           shape: RoundedRectangleBorder(
@@ -1929,7 +2128,9 @@ class _OrderRatingSheetState extends State<_OrderRatingSheet> {
                           ),
                         ),
                         child: Text(
-                          context.l10n.t('save'),
+                          _isSaving
+                              ? context.l10n.t('ratingSaving')
+                              : context.l10n.t('save'),
                           style: GoogleFonts.manrope(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,

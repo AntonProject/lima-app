@@ -8,6 +8,7 @@ class PharmacyOrderLineInput {
   final double salePrice;
   final int? incomeDetailingId;
   final int? bindingDrugId;
+  final int? dictionaryDrugId;
   final String? serialNumber;
   final String? expiryDate;
 
@@ -18,6 +19,7 @@ class PharmacyOrderLineInput {
     required this.salePrice,
     this.incomeDetailingId,
     this.bindingDrugId,
+    this.dictionaryDrugId,
     this.serialNumber,
     this.expiryDate,
   });
@@ -27,6 +29,7 @@ class PharmacyOrderLineInput {
 class PharmacyOrderLine {
   final int incomeDetailingId;
   final int drugId;
+  final int? dictionaryDrugId;
   final String drugName;
   final int quantity;
   final double salePrice;
@@ -38,6 +41,7 @@ class PharmacyOrderLine {
   const PharmacyOrderLine({
     required this.incomeDetailingId,
     required this.drugId,
+    this.dictionaryDrugId,
     required this.drugName,
     required this.quantity,
     required this.salePrice,
@@ -54,6 +58,7 @@ class PharmacyOrderLine {
   }) => PharmacyOrderLine(
     incomeDetailingId: incomeDetailingId,
     drugId: drugId,
+    dictionaryDrugId: dictionaryDrugId,
     drugName: drugName,
     quantity: quantity,
     salePrice: salePrice ?? this.salePrice,
@@ -68,6 +73,7 @@ class PharmacyOrderLine {
   Map<String, dynamic> toApiMap() => {
     'income_detailing_id': incomeDetailingId,
     'drug_id': drugId,
+    if (dictionaryDrugId != null) 'pricing_drug_id': dictionaryDrugId,
     'drug_name': drugName,
     'package': quantity,
     'quantity': quantity,
@@ -102,10 +108,8 @@ class BuildPharmacyOrderLines {
       if (input.quantity <= 0) continue;
 
       final incomeDetailingId = input.incomeDetailingId;
-      final bindingDrugId = input.bindingDrugId;
-      if (incomeDetailingId == null ||
-          bindingDrugId == null ||
-          bindingDrugId <= 0) {
+      final orderDrugId = input.bindingDrugId ?? input.drugId;
+      if (incomeDetailingId == null || orderDrugId <= 0) {
         skippedInvalidItems++;
         continue;
       }
@@ -113,7 +117,8 @@ class BuildPharmacyOrderLines {
       lines.add(
         PharmacyOrderLine(
           incomeDetailingId: incomeDetailingId,
-          drugId: bindingDrugId,
+          drugId: orderDrugId,
+          dictionaryDrugId: input.dictionaryDrugId,
           drugName: input.drugName,
           quantity: input.quantity,
           salePrice: input.salePrice,

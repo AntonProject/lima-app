@@ -30,6 +30,9 @@ class _FakeDoctorsRepository implements DoctorsDirectoryRepository {
   Future<int?> getPrimaryOrgId(int doctorId) async => null;
 
   @override
+  Future<List<int>> getOrganizationIds(int doctorId) async => const [];
+
+  @override
   Future<Map<int, int>> getVisitCountsByDoctorIds(List<int> doctorIds) async =>
       {};
 
@@ -74,10 +77,21 @@ class _FakeKnowledgeRepository implements KnowledgeRepository {
   final List<Drug> drugs;
 
   @override
+  Future<List<Drug>> getCachedPharmacyStock(int organizationId) async =>
+      const [];
+
+  @override
+  Future<void> cachePharmacyStock(int organizationId, List<Drug> drugs) async {}
+
+  @override
+  Stream<Set<String>> get changes => const Stream.empty();
+
+  @override
   Future<List<Drug>> getKnowledgeDrugs({
     String? query,
     bool onlyWithPositivePrice = true,
     bool onlyWithDocuments = false,
+    bool onlyCatalogueBindings = false,
   }) async => drugs;
 
   @override
@@ -88,6 +102,12 @@ class _FakeKnowledgeRepository implements KnowledgeRepository {
 
   @override
   Future<List<DrugMaterial>> getDrugMaterialModels(int drugId) async => [];
+
+  @override
+  Future<void> updateMaterialCachedPath(
+    int materialId,
+    String localPath,
+  ) async {}
 
   @override
   Future<void> clearMaterialsCache() async {}
@@ -134,7 +154,12 @@ void main() {
       await viewModel.load(organizationId: 458, doctorIds: const [7]);
       final initial = viewModel.state;
       viewModel.setQuery('сири');
-      viewModel.setStatus('Сириус', DrugStatus.familiarPrescribes);
+      const selection = LpuDrugStatusSelection(
+        status: DrugStatus.familiarPrescribes,
+        ball: 3,
+        comment: 'Рекомендует',
+      );
+      viewModel.setStatus('Сириус', selection);
       viewModel.lockAction();
 
       expect(initial.query, isEmpty);
@@ -143,7 +168,7 @@ void main() {
       expect(viewModel.state.filteredDrugs.map((drug) => drug.name), [
         'Сириус',
       ]);
-      expect(viewModel.state.statuses['Сириус'], DrugStatus.familiarPrescribes);
+      expect(viewModel.state.statuses['Сириус'], selection);
       expect(viewModel.state.isActionLocked, isTrue);
     },
   );

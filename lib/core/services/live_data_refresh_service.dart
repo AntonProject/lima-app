@@ -285,7 +285,9 @@ class LiveDataRefreshService {
 
   Future<int> _refreshHistory() async {
     try {
+      final owner = await _db.getCurrentUserOwner();
       final allVisits = <Map<String, dynamic>>[];
+      var successfulSources = 0;
       for (final fetch in [
         _remoteApi.getVisitHistoryGeneral,
         _remoteApi.getVisitHistoryOrders,
@@ -293,11 +295,12 @@ class LiveDataRefreshService {
       ]) {
         try {
           allVisits.addAll(await fetch());
+          successfulSources++;
         } catch (error) {
           logSwallowed(error, 'LiveDataRefreshService.historyEndpoint');
         }
       }
-      if (allVisits.isEmpty) return 0;
+      if (successfulSources == 0 || allVisits.isEmpty) return 0;
 
       final seen = <int>{};
       final deduped = <Map<String, dynamic>>[];
@@ -336,14 +339,18 @@ class LiveDataRefreshService {
         'last_push_request_json',
         'last_push_response_json',
         'medical_rep_name',
+        'owner_user_id',
       };
       await _db.db.transaction((txn) async {
-        await txn.delete('visits', where: 'is_synced = ?', whereArgs: [1]);
+        if (successfulSources == 3) {
+          await txn.delete('visits', where: 'is_synced = ?', whereArgs: [1]);
+        }
         final batch = txn.batch();
         for (final visit in deduped) {
           final remoteId = (visit['remote_id'] as num?)?.toInt();
           final row = Map<String, dynamic>.from(visit)
             ..['is_synced'] = 1
+            ..['owner_user_id'] = owner.userId
             ..removeWhere((key, _) => !columns.contains(key));
           final localRow = remoteId == null ? null : pushedByRemoteId[remoteId];
           if (localRow != null) _mergeLocalOrderPushState(row, localRow);

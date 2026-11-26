@@ -54,10 +54,10 @@ class CompletedVisitMapper {
         .map(
           (item) => {
             'drug_id': item.drugId,
-            'status_id': item.statusId,
-            'ball': null,
-            'comment': '',
-            'document_ids': const <int>[],
+            'status_id': item.statusId ?? 6,
+            'ball': item.ball,
+            'comment': item.comment,
+            'document_ids': List<int>.from(item.documentIds),
             'drug_name': item.drugName,
             'manufacturer': item.manufacturer,
             'status': item.status,

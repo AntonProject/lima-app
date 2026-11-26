@@ -133,6 +133,7 @@ class AuthRepositoryImpl implements AuthRepository {
       userId: user.id,
       login: effectiveLogin,
       role: user.role,
+      claimLegacyRows: owner.login == null || owner.login == effectiveLogin,
     );
     await _api.prefs.setString(
       _cachedUserKeyFor(effectiveLogin),
@@ -165,6 +166,7 @@ class AuthRepositoryImpl implements AuthRepository {
         userId: user.id,
         login: username,
         role: user.role,
+        claimLegacyRows: owner.login == null || owner.login == username,
       );
       await _credentials.setCurrentLogin(username);
       return user;

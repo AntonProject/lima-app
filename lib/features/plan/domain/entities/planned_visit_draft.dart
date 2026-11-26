@@ -17,8 +17,8 @@ class PlannedVisitDraft {
   final String? district;
   final DateTime visitDate;
   final String comment;
-  final String visitFormat;
-  final int visitFormatId;
+  final String? visitFormat;
+  final int? visitFormatId;
 
   const PlannedVisitDraft({
     required this.organisationId,
@@ -32,7 +32,7 @@ class PlannedVisitDraft {
     required this.district,
     required this.visitDate,
     required this.comment,
-    required this.visitFormat,
-    required this.visitFormatId,
+    this.visitFormat,
+    this.visitFormatId,
   });
 }

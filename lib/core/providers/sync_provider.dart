@@ -17,6 +17,7 @@ import 'package:lima/core/services/pending_visit_push_service.dart';
 import 'package:lima/core/services/delta_pull_service.dart';
 import 'package:lima/core/services/organization_directory_pull_service.dart';
 import 'package:lima/core/services/live_data_refresh_service.dart';
+import 'package:lima/core/services/material_cache_service.dart';
 import 'package:lima/core/services/full_seed_sync_service.dart';
 import 'package:lima/core/services/sync_diagnostics_service.dart';
 import 'package:lima/core/services/background_reconcile_service.dart';
@@ -716,6 +717,10 @@ class SyncNotifier extends StateNotifier<SyncState> {
           try {
             final orgs = await orgsFuture;
             final drugs = await drugsFuture;
+            // Delta sync can introduce new drug images and materials too.
+            // Cache them after the catalogue layer finishes, without blocking
+            // the home screen's fast-start path.
+            await _cachePendingKnowledgeFiles();
             if (forceFullOrganizations) {
               final orgTotalsCheck = await _collectLocalTotals();
               if (orgTotalsCheck.lpu > 0 && orgTotalsCheck.pharmacy > 0) {
@@ -769,6 +774,9 @@ class SyncNotifier extends StateNotifier<SyncState> {
       final live = await liveFuture;
       final orgs = await orgsFuture;
       final drugs = await drugsFuture;
+      // Cache newly received files after every successful catalogue sync,
+      // including delta syncs. The cache service skips files already on disk.
+      await _cachePendingKnowledgeFiles();
 
       if (forceFullOrganizations) {
         final orgTotalsCheck = await _collectLocalTotals();
@@ -887,6 +895,19 @@ class SyncNotifier extends StateNotifier<SyncState> {
     return storedSyncId > localSyncId ? storedSyncId : localSyncId;
   }
 
+  Future<int> _cachePendingKnowledgeFiles() async {
+    try {
+      final cache = MaterialCacheService(
+        dio: _apiClient.dio,
+        authToken: _apiClient.token,
+      );
+      return await cache.downloadPending(_db);
+    } catch (error) {
+      logSwallowed(error, 'Sync.cachePendingKnowledgeFiles');
+      return 0;
+    }
+  }
+
   Future<void> _publishLayerProgress(
     String message, {
     Map<String, dynamic>? debug,
@@ -905,11 +926,7 @@ class SyncNotifier extends StateNotifier<SyncState> {
       message: message,
       unsyncedCount: unsynced,
       lastSyncAt: now,
-      lastGetDebug: {
-        'ok': true,
-        if (debug != null) ...debug,
-        ..._localTotalsDebug(totals),
-      },
+      lastGetDebug: {'ok': true, ...?debug, ..._localTotalsDebug(totals)},
       progressCurrent: progressCurrent,
       progressTotal: progressTotal,
       clearProgress: progressCurrent == null && progressTotal == null,
@@ -978,13 +995,14 @@ class SyncNotifier extends StateNotifier<SyncState> {
                 'name': d.name,
                 'manufacturer': d.manufacturer,
                 'binding_drug_id': d.bindingDrugId,
+                'is_catalogue_binding': 1,
                 'image_url': d.imageUrl,
                 'updated_at': now,
               },
             )
             .toList();
         changedDrugRows.addAll(rows);
-        await _db.upsertDrugs(rows);
+        await _db.replaceDrugCatalogueBindings(rows);
         drugsCount = rows.length;
       }
     } catch (e) {
@@ -1038,10 +1056,8 @@ class SyncNotifier extends StateNotifier<SyncState> {
 
     try {
       final docs = await _remoteApi.getDrugDocuments(companyId: companyId);
-      if (docs.materials.isNotEmpty) {
-        await _db.upsertDrugMaterials(docs.materials);
-        materialsCount = docs.materials.length;
-      }
+      await _db.replaceDrugMaterialsSnapshot(docs.materials);
+      materialsCount = docs.materials.length;
       // The /api/Documents fetch above completed, so docs.counts is the full,
       // authoritative set of drugs that have documents. Clear stale counts
       // first so drugs that lost their documents drop out of the knowledge base

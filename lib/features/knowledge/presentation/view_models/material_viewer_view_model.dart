@@ -59,7 +59,9 @@ class MaterialViewerViewModel extends StateNotifier<MaterialViewerViewState> {
   final MaterialAccessService _accessService;
   final int drugId;
   final int initialIndex;
-  bool _loadInProgress = false;
+  final Map<int, Future<String?>> _downloadsInProgress = {};
+  final Set<int> _forceRefresh = {};
+  Future<void>? _activeLoad;
 
   MaterialViewerViewModel(
     this._repository,
@@ -70,9 +72,17 @@ class MaterialViewerViewModel extends StateNotifier<MaterialViewerViewState> {
     load();
   }
 
-  Future<void> load() async {
-    if (_loadInProgress) return;
-    _loadInProgress = true;
+  Future<void> load() {
+    final active = _activeLoad;
+    if (active != null) return active;
+    final future = _loadInternal();
+    _activeLoad = future;
+    return future.whenComplete(() {
+      if (identical(_activeLoad, future)) _activeLoad = null;
+    });
+  }
+
+  Future<void> _loadInternal() async {
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final drug = await _repository.getDrugModel(
@@ -92,8 +102,6 @@ class MaterialViewerViewModel extends StateNotifier<MaterialViewerViewState> {
       );
     } catch (error) {
       if (mounted) state = state.copyWith(isLoading: false, error: '$error');
-    } finally {
-      _loadInProgress = false;
     }
   }
 
@@ -103,16 +111,42 @@ class MaterialViewerViewModel extends StateNotifier<MaterialViewerViewState> {
   }
 
   void retry(int index) {
+    _forceRefresh.add(index);
     final failed = {...state.failed}..remove(index);
     state = state.copyWith(failed: Set.unmodifiable(failed));
+  }
+
+  void markFailed(int index) {
+    if (!mounted) return;
+    final downloading = {...state.downloading}..remove(index);
+    final failed = {...state.failed}..add(index);
+    final paths = {...state.localPaths}..remove(index);
+    state = state.copyWith(
+      downloading: Set.unmodifiable(downloading),
+      failed: Set.unmodifiable(failed),
+      localPaths: Map.unmodifiable(paths),
+    );
   }
 
   Future<String?> ensureLocal(int index, {required String cacheName}) async {
     if (index < 0 || index >= state.materials.length) return null;
     final cached = state.localPaths[index];
     if (cached != null) return cached;
-    if (state.isDownloading(index)) return null;
+    final activeDownload = _downloadsInProgress[index];
+    if (activeDownload != null) return activeDownload;
 
+    final download = _ensureLocal(index, cacheName: cacheName);
+    _downloadsInProgress[index] = download;
+    try {
+      return await download;
+    } finally {
+      if (identical(_downloadsInProgress[index], download)) {
+        _downloadsInProgress.remove(index);
+      }
+    }
+  }
+
+  Future<String?> _ensureLocal(int index, {required String cacheName}) async {
     final downloading = {...state.downloading}..add(index);
     final failed = {...state.failed}..remove(index);
     state = state.copyWith(
@@ -120,11 +154,24 @@ class MaterialViewerViewModel extends StateNotifier<MaterialViewerViewState> {
       failed: Set.unmodifiable(failed),
     );
     try {
+      final forceRefresh = _forceRefresh.contains(index);
       final path = await _accessService.ensureLocal(
         state.materials[index],
         cacheName: cacheName,
+        forceRefresh: forceRefresh,
       );
       if (!mounted) return path;
+      if (forceRefresh) {
+        try {
+          await _repository.updateMaterialCachedPath(
+            state.materials[index].id,
+            path,
+          );
+        } catch (error) {
+          logSwallowed(error, 'MaterialViewerViewModel.updateCachedPath');
+        }
+        _forceRefresh.remove(index);
+      }
       final paths = {...state.localPaths, index: path};
       downloading.remove(index);
       state = state.copyWith(

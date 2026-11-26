@@ -11,13 +11,13 @@ class LpuDetailingContent extends StatelessWidget {
   final String organizationName;
   final String doctorCountLabel;
   final List<Drug> filteredDrugs;
-  final Map<String, DrugStatus> statuses;
+  final Map<String, LpuDrugStatusSelection> statuses;
   final Map<String, Drug> drugByName;
   final VoidCallback onBack;
   final VoidCallback onDoctorsTap;
   final ValueChanged<String> onQueryChanged;
   final Future<void> Function(String drugName) onStatusTap;
-  final ValueChanged<int> onMaterialsTap;
+  final Future<void> Function(int drugId) onMaterialsTap;
 
   const LpuDetailingContent({
     super.key,

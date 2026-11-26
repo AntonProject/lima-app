@@ -67,6 +67,22 @@ class _FakeOrganisationsDirectoryRepository
   Future<void> enqueueOrganisationUpdate(OrganisationUpdateDraft draft) async {}
 }
 
+class _SearchTrackingRepository extends _FakeOrganisationsDirectoryRepository {
+  final List<String> queries = [];
+
+  _SearchTrackingRepository({super.lpu});
+
+  @override
+  Future<List<Organisation>> searchModels({
+    required String query,
+    List<int>? typeIds,
+    bool global = false,
+  }) async {
+    queries.add(query);
+    return const [];
+  }
+}
+
 const _user = UserModel(
   id: 1,
   fullName: 'Anton Dev',
@@ -145,7 +161,7 @@ void main() {
   );
 
   test(
-    'nearby mode sorts the active region without changing the source cache',
+    'nearby mode matches the web radius without changing the source cache',
     () async {
       final viewModel = VisitsHubViewModel(
         const _FakeOrganisationsDirectoryRepository(
@@ -163,7 +179,7 @@ void main() {
 
       expect(hasCoordinates, isTrue);
       expect(viewModel.state.nearbyMode, isTrue);
-      expect(viewModel.state.organisations.map((org) => org.id), [1, 2]);
+      expect(viewModel.state.organisations.map((org) => org.id), [1]);
       expect(viewModel.state.lpuOrganisations, hasLength(3));
 
       viewModel.resetToDefault();
@@ -172,6 +188,34 @@ void main() {
       expect(viewModel.state.organisations.map((org) => org.id), [2, 1]);
     },
   );
+
+  test('nearby mode caps results at the web limit of twenty', () async {
+    final nearby = [
+      for (var i = 1; i <= 25; i++)
+        Organisation(
+          id: i,
+          name: 'LPU $i',
+          address: 'Address $i',
+          type: OrgType.lpu,
+          regionId: 1,
+          latitude: 41.3 + i * 0.00001,
+          longitude: 69.3,
+        ),
+    ];
+    final viewModel = VisitsHubViewModel(
+      _FakeOrganisationsDirectoryRepository(lpu: nearby),
+      _user,
+      autoLoad: false,
+    );
+    addTearDown(viewModel.dispose);
+
+    await viewModel.load();
+    await viewModel.applyNearby(
+      const NearbyCoordinates(latitude: 41.3, longitude: 69.3),
+    );
+
+    expect(viewModel.state.organisations, hasLength(20));
+  });
 
   test('a full INN finds an organisation outside the user region', () async {
     const otherRegion = Organisation(
@@ -196,5 +240,21 @@ void main() {
 
     viewModel.setQuery('312100557');
     expect(viewModel.state.organisations.map((org) => org.id), [5]);
+  });
+
+  test('matches web search threshold of two characters', () async {
+    final repository = _SearchTrackingRepository(lpu: [_nearLpu, _farLpu]);
+    final viewModel = VisitsHubViewModel(repository, _user, autoLoad: false);
+    addTearDown(viewModel.dispose);
+    await viewModel.load();
+
+    viewModel.setQuery('n');
+    expect(viewModel.state.organisations, hasLength(2));
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(repository.queries, isEmpty);
+
+    viewModel.setQuery('ne');
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(repository.queries, ['ne']);
   });
 }

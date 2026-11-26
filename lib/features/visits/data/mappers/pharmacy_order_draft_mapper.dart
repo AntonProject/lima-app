@@ -10,7 +10,12 @@ class PharmacyOrderDraftMapper {
     final terms = draft.pricingTerms?.toMap();
     final lines = draft.lines.map((line) => line.toApiMap()).toList();
     final payload = {
-      if (draft.plannedVisitId != null) 'visit_id': draft.plannedVisitId,
+      if (draft.sourceVisitId != null || draft.plannedVisitId != null)
+        'visit_id': draft.sourceVisitId ?? draft.plannedVisitId,
+      if (draft.sourceVisitId != null)
+        'source_visit_id': draft.sourceVisitId,
+      if (draft.plannedVisitId != null)
+        'planned_visit_id': draft.plannedVisitId,
       'organization_id': draft.organizationId,
       'organization_name': draft.organizationName,
       'organization_inn': draft.organizationInn,
@@ -41,7 +46,7 @@ class PharmacyOrderDraftMapper {
     };
 
     return {
-      'remote_id': draft.plannedVisitId,
+      'remote_id': draft.sourceVisitId ?? draft.plannedVisitId,
       'org_id': draft.organizationId,
       'org_name': draft.organizationName,
       'doctor_id': null,

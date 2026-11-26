@@ -23,6 +23,7 @@ class PharmacyOrderScreen extends ConsumerStatefulWidget {
   final String pharmacyName;
   final int? plannedVisitId;
   final bool isLpuBooking;
+  final PharmacyOrderRouteData? routeData;
 
   const PharmacyOrderScreen({
     super.key,
@@ -30,6 +31,7 @@ class PharmacyOrderScreen extends ConsumerStatefulWidget {
     this.pharmacyName = '',
     this.plannedVisitId,
     this.isLpuBooking = false,
+    this.routeData,
   });
 
   @override
@@ -57,6 +59,8 @@ class _PharmacyOrderScreenState extends ConsumerState<PharmacyOrderScreen> {
 
   List<Drug> get _drugs => _orderState.drugs.values.toList(growable: false);
 
+  int _selectionKey(Drug drug) => drug.currentStockId ?? drug.id;
+
   int get _selectedCount => _orderState.selectedIds.length;
   bool get _hasInvalidSelectedQty => _orderState.hasInvalidQuantities;
   double get _selectedTotal => _orderState.total;
@@ -72,10 +76,35 @@ class _PharmacyOrderScreenState extends ConsumerState<PharmacyOrderScreen> {
     final paymentVariantId = int.tryParse(params['paymentVariantId'] ?? '');
     final marginId = int.tryParse(params['marginId'] ?? '');
     final contractId = int.tryParse(params['contractId'] ?? '');
+    final routeData = widget.routeData;
+    final initialQuantities = <int, int>{};
+    final initialDrugs = <int, Drug>{};
+    for (final line in routeData?.lines ?? const <PharmacyOrderRouteLine>[]) {
+      if (line.quantity <= 0 || line.currentStockId == null) continue;
+      final key = line.currentStockId!;
+      initialQuantities[key] = line.quantity;
+      initialDrugs[key] = Drug(
+        id: line.id,
+        name: line.name,
+        manufacturer: line.manufacturer,
+        price: line.price,
+        serialNumber: line.serialNumber,
+        expiryDate: line.expiryDate,
+        mainStock: line.mainStock,
+        stock: line.stock,
+        remainsStock: line.remainsStock,
+        currentStockId: line.currentStockId,
+        bindingDrugId: line.bindingDrugId,
+        dictionaryDrugId: line.dictionaryDrugId,
+        imageUrl: line.imageUrl,
+        hasListPrice: line.hasListPrice,
+      );
+    }
     _orderConfig = PharmacyOrderViewModelConfig(
       pharmacyId: widget.pharmacyId,
       organizationName: widget.pharmacyName,
       fromCart: false,
+      offline: ref.read(isOfflineProvider),
       checkoutCartId: null,
       prepaymentPercent: _prepayment,
       buyerType: _buyerType,
@@ -83,16 +112,18 @@ class _PharmacyOrderScreenState extends ConsumerState<PharmacyOrderScreen> {
       paymentVariantId: paymentVariantId,
       marginId: marginId,
       contractId: contractId,
-      initialQuantities: const {},
-      initialDrugs: const {},
+      initialQuantities: Map.unmodifiable(initialQuantities),
+      initialDrugs: Map.unmodifiable(initialDrugs),
       cartItems: const [],
       plannedVisitId: widget.plannedVisitId,
+      sourceVisitId: routeData?.sourceVisitId,
     );
     _paramsApplied = true;
   }
 
   Future<void> _openQtyDialog(Drug drug) async {
-    final initial = _orderState.quantities[drug.id] ?? 0;
+    final selectionKey = _selectionKey(drug);
+    final initial = _orderState.quantities[selectionKey] ?? 0;
     final result = await showAppSheet<int>(
       context,
       useRootNavigator: true,
@@ -107,7 +138,7 @@ class _PharmacyOrderScreenState extends ConsumerState<PharmacyOrderScreen> {
       ),
     );
     if (result == null || !mounted) return;
-    _orderViewModel.setQuantity(drug.id, result);
+    _orderViewModel.setQuantity(selectionKey, result);
     if (!ref.read(isOfflineProvider)) {
       await _orderViewModel.refreshCalculatedPrices(
         companyId: ref.read(authProvider).user?.companyId,
@@ -188,6 +219,7 @@ class _PharmacyOrderScreenState extends ConsumerState<PharmacyOrderScreen> {
               remainsStock: drug.remainsStock,
               currentStockId: line.incomeDetailingId,
               bindingDrugId: line.drugId,
+              dictionaryDrugId: drug.dictionaryDrugId,
               quantity: line.quantity,
               imageUrl: drug.imageUrl,
               hasListPrice: drug.hasListPrice,
@@ -221,6 +253,7 @@ class _PharmacyOrderScreenState extends ConsumerState<PharmacyOrderScreen> {
           pricingTerms: pricingTerms,
           contractId: config.contractId,
           plannedVisitId: widget.plannedVisitId,
+          sourceVisitId: config.sourceVisitId,
           isLpuBooking: widget.isLpuBooking,
         ),
       );
@@ -333,11 +366,12 @@ class _PharmacyOrderScreenState extends ConsumerState<PharmacyOrderScreen> {
                     itemCount: filtered.length,
                     itemBuilder: (_, i) {
                       final drug = filtered[i];
-                      final qty = orderState.quantities[drug.id] ?? 0;
+                      final selectionKey = _selectionKey(drug);
+                      final qty = orderState.quantities[selectionKey] ?? 0;
                       return _DrugCard(
                         drug: drug,
                         selectedQty: qty,
-                        isOverStock: orderState.isOverStock(drug.id),
+                        isOverStock: orderState.isOverStock(selectionKey),
                         onTap: () => _openQtyDialog(drug),
                       );
                     },
@@ -377,7 +411,7 @@ class _PharmacyOrderScreenState extends ConsumerState<PharmacyOrderScreen> {
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            formatUzs(_selectedTotal),
+                            formatUzsPrecise(_selectedTotal),
                             maxLines: 1,
                             style: GoogleFonts.manrope(
                               fontSize: 20,

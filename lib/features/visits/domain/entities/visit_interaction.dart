@@ -1,5 +1,17 @@
 enum DrugStatus { familiarPrescribes, familiarNotPrescribes, unfamiliar, other }
 
+class LpuDrugStatusSelection {
+  final DrugStatus status;
+  final int? ball;
+  final String comment;
+
+  const LpuDrugStatusSelection({
+    required this.status,
+    this.ball,
+    this.comment = '',
+  });
+}
+
 class VisitCompletionDraft {
   final int visitId;
   final String comment;

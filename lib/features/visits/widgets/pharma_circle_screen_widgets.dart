@@ -83,6 +83,27 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
           Expanded(
             child: viewState.isLoading
                 ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                : viewState.error != null && filtered.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          context.l10n.t('failedToLoad'),
+                          style: GoogleFonts.manrope(
+                            fontSize: 15,
+                            color: AppColors.secondaryText,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => ref
+                              .read(pharmaCircleViewModelProvider.notifier)
+                              .load(),
+                          child: Text(context.l10n.t('retry')),
+                        ),
+                      ],
+                    ),
+                  )
                 : filtered.isEmpty
                 ? EmptyState(
                     icon: Icons.search_off_rounded,
@@ -221,27 +242,11 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
 
   Future<void> _openMaterials(Drug drug) async {
     final viewModel = ref.read(pharmaCircleViewModelProvider.notifier);
-    final viewState = ref.read(pharmaCircleViewModelProvider);
-    if ((viewState.shownDocumentIdsByDrug[drug.id]?.isNotEmpty ?? false)) {
-      viewModel.clearShownMaterials(drug.id);
-      return;
-    }
-
     final materials = await ref
         .read(knowledgeRepositoryProvider)
         .getDrugMaterialModels(drug.id);
     if (!mounted) return;
-    if (materials.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.t('materialsNotFound')),
-          duration: Duration(seconds: 2),
-        ),
-      );
-      return;
-    }
-
-    final selectedIndex = materials.length == 1
+    final selectedIndex = materials.length <= 1
         ? 0
         : await showModalBottomSheet<int>(
             context: context,
@@ -316,6 +321,26 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
                                       Icons.description_outlined,
                                       color: AppColors.primary,
                                     ),
+                                    if (material.isMandatory) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        width: 18,
+                                        height: 18,
+                                        alignment: Alignment.center,
+                                        decoration: const BoxDecoration(
+                                          color: AppColors.warning,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Text(
+                                          '!',
+                                          style: TextStyle(
+                                            color: AppColors.primaryText,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                     const SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
@@ -353,22 +378,21 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
           );
     if (selectedIndex == null || !mounted) return;
 
-    final material = materials[selectedIndex];
-    final documentId = material.documentId;
-    if (documentId != null) {
+    final viewedDocumentIds = await context.push<List<int>>(
+      Uri(
+        path: '/knowledge/drug/${drug.id}/materials',
+        queryParameters: {'index': '$selectedIndex'},
+      ).toString(),
+      extra: true,
+    );
+    if (!mounted || viewedDocumentIds == null) return;
+    for (final documentId in viewedDocumentIds) {
       viewModel.markMaterialShown(
         drugId: drug.id,
         drugName: drug.name,
         documentId: documentId,
       );
     }
-
-    await context.push(
-      Uri(
-        path: '/knowledge/drug/${drug.id}/materials',
-        queryParameters: {'index': '$selectedIndex'},
-      ).toString(),
-    );
   }
 
   String _materialTitle(DrugMaterial material) {
@@ -396,6 +420,7 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => PharmaCircleFinishSheet(
+        startedAt: _startedAt,
         drugsCount: ref
             .read(pharmaCircleViewModelProvider)
             .shownDocumentIdsByDrug
@@ -412,7 +437,8 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
   Future<void> _finishCircle(PharmaCircleFinishPayload payload) async {
     if (_actionLocked) return;
     _setActionLocked(true);
-    final now = DateTime.now().toIso8601String();
+    final endedAt = DateTime.now();
+    late final VisitWriteResult writeResult;
     try {
       final viewState = ref.read(pharmaCircleViewModelProvider);
       final talkedAboutDrugs = viewState.shownDocumentIdsByDrug.entries
@@ -424,7 +450,7 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
             ),
           )
           .toList(growable: false);
-      await ref
+      writeResult = await ref
           .read(visitWriteRepositoryProvider)
           .complete(
             CompletedVisitDraft(
@@ -436,8 +462,8 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
               localVisitType: 'circle',
               notes: payload.fio.trim(),
               medicalRepName: ref.read(authProvider).user?.fullName,
-              createdAt: DateTime.tryParse(now) ?? DateTime.now(),
-              updatedAt: DateTime.tryParse(now) ?? DateTime.now(),
+              createdAt: _startedAt,
+              updatedAt: endedAt,
               payload: PharmaCircleCompletedVisitPayload(
                 pharmacistName: payload.fio.trim(),
                 participantsCount: payload.participantsCount,
@@ -453,15 +479,29 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
       // unavailable or the API rejects the remote attempt.
     } catch (error) {
       debugPrint('PharmaCircleScreen.saveVisit failed: $error');
+      if (mounted) {
+        _setActionLocked(false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.l10n.t('syncSendError', args: {'message': '$error'}),
+            ),
+          ),
+        );
+      }
+      return;
     }
     if (ref.read(isOfflineProvider)) {
       pulseOfflineBanner(ref);
     }
     if (!mounted) return;
-    await _showSuccessDialog(payload);
+    await _showSuccessDialog(payload, queuedForSync: writeResult.queuedForSync);
   }
 
-  Future<void> _showSuccessDialog(PharmaCircleFinishPayload payload) async {
+  Future<void> _showSuccessDialog(
+    PharmaCircleFinishPayload payload, {
+    required bool queuedForSync,
+  }) async {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -523,16 +563,13 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
                   context.l10n.t('discussedDrugs'),
                   ref
                           .read(pharmaCircleViewModelProvider)
-                          .shownDrugNamesByDrug
+                          .shownDrugDescriptions
                           .isEmpty
                       ? context.l10n.t('drugsNotDiscussed')
-                      : context.l10n.t(
-                          'pcsN',
-                          args: {
-                            'n':
-                                '${ref.read(pharmaCircleViewModelProvider).shownDrugNamesByDrug.length}',
-                          },
-                        ),
+                      : ref
+                            .read(pharmaCircleViewModelProvider)
+                            .shownDrugDescriptions
+                            .join('\n'),
                 ),
                 _summaryLine(
                   context.l10n.t('shownMaterials'),
@@ -546,8 +583,12 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
                 ),
                 _summaryLine(
                   context.l10n.t('status'),
-                  context.l10n.t('finished'),
-                  valueColor: const Color(0xFF34A36A),
+                  context.l10n.t(
+                    queuedForSync ? 'visitPendingSyncShort' : 'finished',
+                  ),
+                  valueColor: queuedForSync
+                      ? AppColors.warning
+                      : const Color(0xFF34A36A),
                 ),
                 const SizedBox(height: 10),
                 const Divider(height: 1, color: AppColors.divider),

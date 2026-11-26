@@ -111,6 +111,10 @@ class DoctorsRepositoryImpl implements DoctorsDirectoryRepository {
       _db.getPrimaryOrgIdForDoctor(doctorId);
 
   @override
+  Future<List<int>> getOrganizationIds(int doctorId) =>
+      _db.getOrganizationIdsForDoctor(doctorId);
+
+  @override
   Future<Map<int, int>> getVisitCountsByDoctorIds(List<int> doctorIds) =>
       _db.getVisitCountsByDoctorIds(doctorIds);
 }

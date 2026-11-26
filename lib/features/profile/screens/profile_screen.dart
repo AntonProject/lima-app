@@ -66,7 +66,8 @@ class ProfileScreen extends ConsumerWidget {
     final favoriteDoctorsCount = ref
         .watch(favoriteDoctorsCountProvider)
         .maybeWhen(data: (value) => value, orElse: () => 0);
-    final visitsCount = counts?.visitsTotalCount ?? user?.visitsCount ?? 0;
+    final visitsCount = counts?.visitsTodayCount ?? user?.visitsCount ?? 0;
+    final salesAmount = counts?.salesTodayAmount ?? user?.salesAmount ?? 0;
     final doctorsCount = favoriteDoctorsCount;
     ref.listen<SyncState>(syncProvider, (prev, next) {
       final prevAt = prev?.lastSyncAt;
@@ -180,7 +181,7 @@ class ProfileScreen extends ConsumerWidget {
                     const SizedBox(width: 8),
                     _HeaderStatCard(
                       icon: AppIcons.sales,
-                      value: formatUzs(user?.salesAmount ?? 0, short: true),
+                      value: formatUzs(salesAmount, short: true),
                       label: context.l10n.t('sales'),
                     ),
                     const SizedBox(width: 8),
@@ -329,9 +330,6 @@ class ProfileScreen extends ConsumerWidget {
                     iconColor: AppColors.accent,
                     onTap: () async {
                       await ref
-                          .read(appCollectionsProvider.notifier)
-                          .clearCart();
-                      await ref
                           .read(knowledgeRepositoryProvider)
                           .clearMaterialsCache();
                       if (context.mounted) {
@@ -383,6 +381,7 @@ class ProfileScreen extends ConsumerWidget {
                     label: context.l10n.t('techSupport'),
                     iconBg: AppColors.iconBgGreen,
                     iconColor: AppColors.success,
+                    onTap: () => launchPhone('+998 90 020 22 25'),
                   ),
                 ],
               ),

@@ -81,6 +81,8 @@ class VisitsHubViewState {
 }
 
 class VisitsHubViewModel extends StateNotifier<VisitsHubViewState> {
+  static const _nearbyRadiusMeters = 1000.0;
+  static const _nearbyResultLimit = 20;
   final OrganisationsDirectoryRepository _repository;
   final SearchOrganisations _searchOrganisations;
   final UserModel? _user;
@@ -208,19 +210,26 @@ class VisitsHubViewModel extends StateNotifier<VisitsHubViewState> {
       final latitude = org.latitude;
       final longitude = org.longitude;
       if (latitude == null || longitude == null) continue;
-      distances[org.id] = _distanceBetween(
+      final distance = _distanceBetween(
         position.latitude,
         position.longitude,
         latitude,
         longitude,
       );
+      if (distance <= _nearbyRadiusMeters) distances[org.id] = distance;
     }
     if (!mounted || generation != _nearbyGeneration) return false;
 
+    final nearest = distances.entries.toList()
+      ..sort((a, b) => a.value.compareTo(b.value));
+    final limitedDistances = Map<int, double>.fromEntries(
+      nearest.take(_nearbyResultLimit),
+    );
+
     _lastNearbyPosition = position;
     final next = state.copyWith(
-      nearbyMode: distances.isNotEmpty,
-      nearbyDistances: Map.unmodifiable(distances),
+      nearbyMode: limitedDistances.isNotEmpty,
+      nearbyDistances: Map.unmodifiable(limitedDistances),
     );
     state = next.copyWith(organisations: _buildOrgList(next));
     return distances.isNotEmpty;
@@ -241,7 +250,7 @@ class VisitsHubViewModel extends StateNotifier<VisitsHubViewState> {
   void _scheduleRemoteSearch(String query) {
     _remoteSearchDebounce?.cancel();
     final normalized = query.trim();
-    if (normalized.length < 3) return;
+    if (normalized.length < 2) return;
     _remoteSearchDebounce = Timer(const Duration(milliseconds: 350), () {
       unawaited(_runRemoteSearch(normalized));
     });
@@ -284,7 +293,7 @@ class VisitsHubViewModel extends StateNotifier<VisitsHubViewState> {
         ? source.lpuOrganisations
         : source.pharmacyOrganisations;
     final query = source.query.trim().toLowerCase();
-    if (query.isNotEmpty) {
+    if (query.length >= 2) {
       rows = rows.where((org) {
         final haystack = [
           org.name,

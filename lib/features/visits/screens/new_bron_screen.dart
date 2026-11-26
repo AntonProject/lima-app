@@ -56,6 +56,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
   int? _checkoutCartId;
   bool _fromCart = false;
   bool _paramsLoaded = false;
+  bool _prepaymentEnabled = false;
   PharmacyOrderViewModelConfig? _orderConfig;
   final _specExport = SpecificationExportService();
 
@@ -79,14 +80,16 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
     _marginPercent = routeData.pricingTerms?.marginPercent;
     _contractId = routeData.contractId ?? routeData.pricingTerms?.contractId;
     _fromCart = routeData.fromCart;
+    unawaited(_loadPrepaymentFeatureFlag());
     final initialQuantities = <int, int>{};
     final initialDrugs = <int, Drug>{};
     for (final line in routeData.lines) {
       if (line.quantity <= 0) continue;
-      initialQuantities[line.id] = line.quantity;
+      final selectionKey = line.currentStockId ?? line.id;
+      initialQuantities[selectionKey] = line.quantity;
       final lineMargin = line.marginPercent;
-      if (lineMargin != null) _marginByDrugId[line.id] = lineMargin;
-      initialDrugs[line.id] = Drug(
+      if (lineMargin != null) _marginByDrugId[selectionKey] = lineMargin;
+      initialDrugs[selectionKey] = Drug(
         id: line.id,
         name: line.name,
         manufacturer: line.manufacturer,
@@ -98,6 +101,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
         remainsStock: line.remainsStock,
         currentStockId: line.currentStockId,
         bindingDrugId: line.bindingDrugId,
+        dictionaryDrugId: line.dictionaryDrugId,
         imageUrl: line.imageUrl,
         hasListPrice: line.hasListPrice,
       );
@@ -107,6 +111,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
       pharmacyId: widget.pharmacyId,
       organizationName: widget.pharmacyName,
       fromCart: _fromCart,
+      offline: ref.read(isOfflineProvider),
       checkoutCartId: _checkoutCartId,
       prepaymentPercent: _prepayment,
       buyerType: _buyerType,
@@ -119,6 +124,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
       initialDrugs: Map.unmodifiable(initialDrugs),
       cartItems: List.unmodifiable(ref.read(appCollectionsProvider).cartItems),
       plannedVisitId: routeData.plannedVisitId,
+      sourceVisitId: routeData.sourceVisitId,
     );
   }
 
@@ -126,6 +132,18 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
     final config = _orderConfig;
     if (config == null) return const PharmacyOrderViewState();
     return ref.read(pharmacyOrderViewModelProvider(config));
+  }
+
+  Future<void> _loadPrepaymentFeatureFlag() async {
+    try {
+      final enabled = await ref
+          .read(pharmacyOrderRepositoryProvider)
+          .getPrepaymentFeatureFlag();
+      if (!mounted) return;
+      setState(() => _prepaymentEnabled = enabled == true);
+    } catch (_) {
+      // The checkout summary hides optional terms when the flag is unavailable.
+    }
   }
 
   PharmacyOrderViewModel get _orderViewModel {
@@ -141,7 +159,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
   List<int> get _ids => _orderState.selectedIds;
   bool get _hasInvalidQuantities => _orderState.hasInvalidQuantities;
   double get _orderTotal => _orderState.total;
-  double get _payableTotal => _orderState.payableTotal(_prepayment);
+  double get _payableTotal => _orderTotal;
   bool get _actionLocked => _orderState.isActionLocked;
 
   String get _organizationDetailPath => widget.routeData.isLpuBooking
@@ -159,22 +177,36 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
     _orderViewModel.setActionLocked(true);
     final notifier = ref.read(appCollectionsProvider.notifier);
     var savedCount = 0;
-    for (final id in _ids) {
-      final qty = _qtyByDrugId[id] ?? 0;
-      if (qty <= 0) continue;
-      final drug = _drugById[id];
-      if (drug == null) continue;
-      await notifier.addToCart(
-        drug,
-        quantity: qty,
-        pharmacyId: widget.pharmacyId,
-        pharmacyName: widget.pharmacyName,
-        prepaymentPercent: _prepayment,
-        buyerType: _buyerType,
-        plannedVisitId: widget.routeData.plannedVisitId,
-      );
-      if (!mounted) return;
-      savedCount++;
+    try {
+      for (final id in _ids) {
+        final qty = _qtyByDrugId[id] ?? 0;
+        if (qty <= 0) continue;
+        final drug = _drugById[id];
+        if (drug == null) continue;
+        await notifier.addToCart(
+          drug,
+          quantity: qty,
+          pharmacyId: widget.pharmacyId,
+          pharmacyName: widget.pharmacyName,
+          prepaymentPercent: _prepayment,
+          buyerType: _buyerType,
+          plannedVisitId: widget.routeData.plannedVisitId,
+        );
+        if (!mounted) return;
+        savedCount++;
+      }
+    } catch (error) {
+      _orderViewModel.setActionLocked(false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.l10n.t('syncSendError', args: {'message': '$error'}),
+            ),
+          ),
+        );
+      }
+      return;
     }
     if (!mounted) return;
     if (savedCount == 0) {
@@ -186,6 +218,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
       _orderViewModel.setActionLocked(false);
       return;
     }
+    var savedOnServer = false;
     if (!ref.read(isOfflineProvider)) {
       final serverLines = _ids
           .map((id) {
@@ -212,14 +245,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
               items: serverLines,
             ),
           );
-          if (!mounted) return;
-          final plannedVisitId = widget.routeData.plannedVisitId;
-          if (plannedVisitId != null) {
-            await ref
-                .read(plannedVisitsRepositoryProvider)
-                .consumePlannedVisit(plannedVisitId);
-            if (!mounted) return;
-          }
+          savedOnServer = true;
         } catch (_) {
           // The local cart remains available and can still be checked out.
         }
@@ -228,8 +254,12 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
     if (!mounted) return;
     await _showResultDialog(
       title: context.l10n.t('orderAddedToCart'),
-      subtitle: context.l10n.t('orderSavedInCart'),
-      badge: context.l10n.t('orderAvailable12h'),
+      subtitle: context.l10n.t(
+        savedOnServer ? 'orderSavedInCart' : 'orderSavedLocally',
+      ),
+      badge: context.l10n.t(
+        savedOnServer ? 'orderAvailable12h' : 'orderAvailableLocally',
+      ),
     );
   }
 
@@ -346,7 +376,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
           ),
         );
       }
-      if (_fromCart) {
+      if (_fromCart && result.status == PharmacyOrderSubmissionStatus.sent) {
         unawaited(
           ref
               .read(appCollectionsProvider.notifier)
@@ -514,26 +544,30 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
               children: [
                 _orderDetailsCard(itemsCount),
                 const SizedBox(height: 12),
-                Container(
-                  decoration: BoxDecoration(
-                    color: AppColors.secondaryBg,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: shadowSm,
+                if (_prepaymentEnabled)
+                  Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.secondaryBg,
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: shadowSm,
+                    ),
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      children: [
+                        _pair(
+                          context.l10n.t('prepaymentColon'),
+                          '$_prepayment%',
+                        ),
+                        const Divider(color: AppColors.divider, height: 16),
+                        _pair(
+                          context.l10n.t('buyerTypeColon'),
+                          _buyerType == 1
+                              ? context.l10n.t('wholesale')
+                              : context.l10n.t('retail'),
+                        ),
+                      ],
+                    ),
                   ),
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    children: [
-                      _pair(context.l10n.t('prepaymentColon'), '$_prepayment%'),
-                      const Divider(color: AppColors.divider, height: 16),
-                      _pair(
-                        context.l10n.t('buyerTypeColon'),
-                        _buyerType == 1
-                            ? context.l10n.t('wholesale')
-                            : context.l10n.t('retail'),
-                      ),
-                    ],
-                  ),
-                ),
                 const SizedBox(height: 12),
                 Container(
                   decoration: BoxDecoration(
@@ -613,7 +647,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
                             ),
                             const Spacer(),
                             Text(
-                              formatUzs(_payableTotal),
+                              formatUzsPrecise(_payableTotal),
                               style: GoogleFonts.manrope(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w700,
@@ -639,7 +673,7 @@ class _NewBronScreenState extends ConsumerState<NewBronScreen> {
                               ),
                               const Spacer(),
                               Text(
-                                formatUzs(_orderTotal),
+                                formatUzsPrecise(_orderTotal),
                                 style: GoogleFonts.manrope(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,

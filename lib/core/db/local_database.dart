@@ -39,7 +39,31 @@ class LocalDatabase {
 
   // ── Init ──────────────────────────────────────────────────────────────────
 
-  static const _schemaVersion = 25;
+  static const _schemaVersion = 29;
+
+  static const _createPharmacyPriceLotsSql = '''
+    CREATE TABLE IF NOT EXISTS pharmacy_price_lots (
+      owner_user_id INTEGER NOT NULL,
+      organization_id INTEGER NOT NULL,
+      stock_id INTEGER NOT NULL,
+      drug_id INTEGER NOT NULL,
+      binding_drug_id INTEGER,
+      dictionary_drug_id INTEGER,
+      name TEXT NOT NULL,
+      manufacturer TEXT NOT NULL DEFAULT '',
+      price REAL NOT NULL DEFAULT 0,
+      serial_number TEXT,
+      expiry_date TEXT,
+      main_stock INTEGER,
+      stock INTEGER,
+      remains_stock INTEGER,
+      units_per_package INTEGER,
+      has_list_price INTEGER NOT NULL DEFAULT 0,
+      image_url TEXT,
+      updated_at TEXT,
+      PRIMARY KEY (owner_user_id, organization_id, stock_id)
+    )
+  ''';
 
   Future<void> init() async {
     if (_db != null) return;
@@ -162,6 +186,7 @@ class LocalDatabase {
         image_url        TEXT,
         image_cached_path TEXT,
         documents_count  INTEGER DEFAULT 0,
+        is_catalogue_binding INTEGER NOT NULL DEFAULT 0,
         updated_at       TEXT,
         sync_id          INTEGER,
         raw_json         TEXT
@@ -182,6 +207,8 @@ class LocalDatabase {
         raw_json     TEXT
       )
     ''');
+
+    await db.execute(_createPharmacyPriceLotsSql);
 
     await db.execute('''
       CREATE TABLE visits (
@@ -310,7 +337,7 @@ class LocalDatabase {
         org_id          INTEGER NOT NULL,
         org_type        TEXT,
         doctor_ids_json TEXT,
-        visit_format_id INTEGER NOT NULL,
+        visit_format_id INTEGER,
         start_date      TEXT NOT NULL,
         end_date        TEXT NOT NULL,
         comment         TEXT,
@@ -611,6 +638,69 @@ class LocalDatabase {
       await _ensurePendingPlanRetryColumns(db);
       await _assignUnownedRowsToStoredOwner(db);
     }
+    if (oldVersion < 26) {
+      await _addColumnIfMissing(db, 'drugs', 'dictionary_drug_id', 'INTEGER');
+    }
+    if (oldVersion < 27) {
+      await db.execute(_createPharmacyPriceLotsSql);
+    }
+    if (oldVersion < 28) {
+      await _addColumnIfMissing(
+        db,
+        'drugs',
+        'is_catalogue_binding',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (oldVersion < 29) {
+      await _makePendingPlanFormatNullable(db);
+    }
+  }
+
+  Future<void> _makePendingPlanFormatNullable(DatabaseExecutor executor) async {
+    final columns = await executor.rawQuery('PRAGMA table_info(pending_plans)');
+    final formatColumn = columns.where(
+      (row) => row['name'] == 'visit_format_id',
+    );
+    if (formatColumn.isEmpty || formatColumn.first['notnull'] != 1) return;
+
+    await executor.execute(
+      'ALTER TABLE pending_plans RENAME TO pending_plans_v28',
+    );
+    await executor.execute('''
+      CREATE TABLE pending_plans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_user_id INTEGER,
+        local_plan_id INTEGER NOT NULL,
+        org_id INTEGER NOT NULL,
+        org_type TEXT,
+        doctor_ids_json TEXT,
+        visit_format_id INTEGER,
+        start_date TEXT NOT NULL,
+        end_date TEXT NOT NULL,
+        comment TEXT,
+        created_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        next_retry_at TEXT,
+        parked_at TEXT,
+        http_status INTEGER,
+        UNIQUE(local_plan_id)
+      )
+    ''');
+    await executor.execute('''
+      INSERT INTO pending_plans (
+        id, owner_user_id, local_plan_id, org_id, org_type, doctor_ids_json,
+        visit_format_id, start_date, end_date, comment, created_at, attempts,
+        last_error, status, next_retry_at, parked_at, http_status
+      )
+      SELECT id, owner_user_id, local_plan_id, org_id, org_type, doctor_ids_json,
+        visit_format_id, start_date, end_date, comment, created_at, attempts,
+        last_error, status, next_retry_at, parked_at, http_status
+      FROM pending_plans_v28
+    ''');
+    await executor.execute('DROP TABLE pending_plans_v28');
   }
 
   /// Idempotent `ADD COLUMN`: SQLite has no `IF NOT EXISTS` for columns, so
@@ -651,6 +741,13 @@ class LocalDatabase {
     await _addColumnIfMissing(db, 'drugs', 'remains_stock', 'INTEGER');
     await _addColumnIfMissing(db, 'drugs', 'current_stock_id', 'INTEGER');
     await _addColumnIfMissing(db, 'drugs', 'binding_drug_id', 'INTEGER');
+    await _addColumnIfMissing(db, 'drugs', 'dictionary_drug_id', 'INTEGER');
+    await _addColumnIfMissing(
+      db,
+      'drugs',
+      'is_catalogue_binding',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
     await _addColumnIfMissing(db, 'drugs', 'units_per_package', 'INTEGER');
     await _addColumnIfMissing(
       db,
@@ -879,7 +976,7 @@ class LocalDatabase {
           org_id          INTEGER NOT NULL,
           org_type        TEXT,
           doctor_ids_json TEXT,
-          visit_format_id INTEGER NOT NULL,
+          visit_format_id INTEGER,
           start_date      TEXT NOT NULL,
           end_date        TEXT NOT NULL,
           comment         TEXT,
@@ -1646,7 +1743,7 @@ class LocalDatabase {
     required int orgId,
     required String orgType,
     required List<int> doctorIds,
-    required int visitFormatId,
+    required int? visitFormatId,
     required DateTime visitDate,
     String? comment,
   }) async {
@@ -2262,15 +2359,15 @@ class LocalDatabase {
     required int userId,
     required String login,
     required String role,
+    bool claimLegacyRows = true,
   }) async {
-    final previousOwnerId = await _storedOwnerUserId();
     await setSyncMeta(_ownerUserIdKey, '$userId');
     await setSyncMeta(_ownerLoginKey, login);
     await setSyncMeta(_ownerRoleKey, role);
-    // Databases upgraded from the unscoped schema can contain rows created
-    // before an owner was recorded. The first authenticated user owns them;
-    // later account switches never reassign already-scoped data.
-    if (previousOwnerId == null) {
+    // Claim legacy unowned rows only when no prior login is known or when the
+    // authenticated login matches it. An account switch must leave ambiguous
+    // legacy rows unowned rather than expose them to the new account.
+    if (claimLegacyRows) {
       await _assignUnownedRowsToStoredOwner(db);
     }
   }
@@ -2607,6 +2704,25 @@ class LocalDatabase {
     return null;
   }
 
+  Future<List<int>> getOrganizationIdsForDoctor(int doctorId) async {
+    final ownerUserId = await _storedOwnerUserId();
+    final rows = await db.rawQuery(
+      'SELECT organisation_id AS org_id FROM doctors '
+      'WHERE id = ? AND organisation_id > 0 '
+      'UNION SELECT organisation_id AS org_id FROM doctor_organisations '
+      'WHERE doctor_id = ? AND organisation_id > 0 '
+      'UNION SELECT org_id FROM visits WHERE doctor_id = ? AND org_id > 0 '
+      'AND ${_ownerWhere(ownerUserId)}',
+      [doctorId, doctorId, doctorId, ..._ownerWhereArgs(ownerUserId)],
+    );
+    final ids = <int>{};
+    for (final row in rows) {
+      final id = (row['org_id'] as num?)?.toInt();
+      if (id != null && id > 0) ids.add(id);
+    }
+    return List.unmodifiable(ids);
+  }
+
   Future<int> getFavoriteDoctorsCount() async {
     final rows = await db.rawQuery(
       'SELECT COUNT(*) AS c FROM doctors WHERE is_favorite = 1',
@@ -2628,6 +2744,7 @@ class LocalDatabase {
     String? query,
     bool onlyWithPositivePrice = true,
     bool onlyWithDocuments = false,
+    bool onlyCatalogueBindings = false,
   }) async {
     final conditions = <String>[];
     final args = <dynamic>[];
@@ -2638,6 +2755,10 @@ class LocalDatabase {
 
     if (onlyWithDocuments) {
       conditions.add('documents_count > 0');
+    }
+
+    if (onlyCatalogueBindings) {
+      conditions.add('is_catalogue_binding = 1');
     }
 
     if (query != null && query.isNotEmpty) {
@@ -2656,6 +2777,105 @@ class LocalDatabase {
       await _upsertDrugRows(txn, drugs);
     });
     _notifyChanged(['drugs']);
+  }
+
+  Future<void> clearDrugCatalogueBindings() async {
+    await db.update('drugs', {'is_catalogue_binding': 0});
+    _notifyChanged(['drugs']);
+  }
+
+  Future<void> replaceDrugCatalogueBindings(
+    List<Map<String, dynamic>> drugs,
+  ) async {
+    if (drugs.isEmpty) return;
+    final now = DateTime.now().toIso8601String();
+    final rows = drugs
+        .map(
+          (drug) => <String, dynamic>{
+            ...drug,
+            'is_catalogue_binding': 1,
+            'updated_at': drug['updated_at'] ?? now,
+          },
+        )
+        .toList(growable: false);
+    await db.transaction((txn) async {
+      await txn.update('drugs', {'is_catalogue_binding': 0});
+      await _upsertDrugRows(txn, rows);
+    });
+    _notifyChanged(['drugs']);
+  }
+
+  Future<List<Map<String, dynamic>>> getPharmacyPriceLots(
+    int organizationId,
+  ) async {
+    final ownerUserId = await _storedOwnerUserId();
+    if (ownerUserId == null) return const [];
+    return db.rawQuery(
+      '''
+      SELECT lots.*, drugs.image_cached_path
+      FROM pharmacy_price_lots AS lots
+      LEFT JOIN drugs ON drugs.id = lots.binding_drug_id
+      WHERE lots.owner_user_id = ? AND lots.organization_id = ?
+      ORDER BY lots.name COLLATE NOCASE, lots.stock_id
+    ''',
+      [ownerUserId, organizationId],
+    );
+  }
+
+  Future<void> replacePharmacyPriceLots({
+    required int organizationId,
+    required List<Map<String, dynamic>> lots,
+  }) async {
+    final ownerUserId = await _storedOwnerUserId();
+    if (ownerUserId == null) return;
+    if (lots.isEmpty) return;
+    int? parseId(Object? value) =>
+        value is num ? value.toInt() : int.tryParse('${value ?? ''}');
+    final validLots = lots
+        .where((lot) {
+          final stockId = parseId(lot['current_stock_id']);
+          final drugId = parseId(lot['id']);
+          return stockId != null && stockId > 0 && drugId != null && drugId > 0;
+        })
+        .toList(growable: false);
+    if (validLots.isEmpty) return;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      batch.delete(
+        'pharmacy_price_lots',
+        where: 'owner_user_id = ? AND organization_id = ?',
+        whereArgs: [ownerUserId, organizationId],
+      );
+      for (final lot in validLots) {
+        final stockId = parseId(lot['current_stock_id']);
+        final drugId = parseId(lot['id']);
+        batch.insert('pharmacy_price_lots', {
+          'owner_user_id': ownerUserId,
+          'organization_id': organizationId,
+          'stock_id': stockId,
+          'drug_id': drugId,
+          'binding_drug_id': lot['binding_drug_id'],
+          'dictionary_drug_id': lot['dictionary_drug_id'],
+          'name': lot['name'] ?? '',
+          'manufacturer': lot['manufacturer'] ?? '',
+          'price': lot['price'] ?? 0,
+          'serial_number': lot['serial_number'],
+          'expiry_date': lot['expiry_date'],
+          'main_stock': lot['main_stock'],
+          'stock': lot['stock'],
+          'remains_stock': lot['remains_stock'],
+          'units_per_package': lot['units_per_package'],
+          'has_list_price':
+              lot['has_list_price'] == true || lot['has_list_price'] == 1
+              ? 1
+              : 0,
+          'image_url': lot['image_url'],
+          'updated_at': lot['updated_at'] ?? DateTime.now().toIso8601String(),
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await batch.commit(noResult: true);
+    });
+    _notifyChanged(['pharmacy_price_lots']);
   }
 
   /// A snapshot covering less than this share of the currently orderable rows
@@ -2732,6 +2952,10 @@ class LocalDatabase {
       }
       if (!r.containsKey('binding_drug_id') || r['binding_drug_id'] == null) {
         r.remove('binding_drug_id');
+      }
+      if (!r.containsKey('dictionary_drug_id') ||
+          r['dictionary_drug_id'] == null) {
+        r.remove('dictionary_drug_id');
       }
       for (final stockKey in ['stock', 'main_stock', 'remains_stock']) {
         if (!r.containsKey(stockKey) || r[stockKey] == null) {
@@ -2816,6 +3040,34 @@ class LocalDatabase {
           r['cached_path'] = cachedPaths[key];
         }
         await txn.insert('drug_materials', r);
+      }
+    });
+    _notifyChanged(['drug_materials']);
+  }
+
+  Future<void> replaceDrugMaterialsSnapshot(
+    List<Map<String, dynamic>> materials,
+  ) async {
+    final cachedRows = await db.query(
+      'drug_materials',
+      columns: ['drug_id', 'local_path', 'cached_path'],
+      where: "cached_path IS NOT NULL AND TRIM(cached_path) != ''",
+    );
+    final cachedByKey = <String, String>{
+      for (final row in cachedRows)
+        '${row['drug_id']}:${row['local_path']}': row['cached_path']! as String,
+    };
+    await db.transaction((txn) async {
+      await txn.delete('drug_materials');
+      for (final material in materials) {
+        final row = Map<String, dynamic>.from(material)..remove('id');
+        final key = '${row['drug_id']}:${row['local_path']}';
+        final cachedPath = row['cached_path']?.toString().trim();
+        if ((cachedPath == null || cachedPath.isEmpty) &&
+            cachedByKey.containsKey(key)) {
+          row['cached_path'] = cachedByKey[key];
+        }
+        await txn.insert('drug_materials', row);
       }
     });
     _notifyChanged(['drug_materials']);
@@ -3160,12 +3412,8 @@ class LocalDatabase {
     return repaired;
   }
 
-  /// Re-resolves stock ids on parked pharmacy orders. Builds that could put a
-  /// dictionary drug id where the server expects the binding id left orders
-  /// frozen with ids the CRM rejects ("Товар с ID=… не найден"), and a plain
-  /// retry re-sends the same payload, so those orders can never drain without
-  /// this rewrite. Orders whose products are no longer in the price list stay
-  /// parked. Returns the number of orders repaired.
+  /// Re-resolves stock ids on parked pharmacy orders. Orders whose products
+  /// are no longer in the price list stay parked. Returns repaired order count.
   Future<int> repairParkedPharmacyOrderStockIds() async {
     final ownerUserId = await _storedOwnerUserId();
     final drugRows = await db.query(

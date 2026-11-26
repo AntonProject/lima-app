@@ -68,9 +68,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ref.invalidate(dashboardCountsProvider);
       }
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(appCollectionsProvider.notifier).clearExpiredCartItems();
-    });
     ref.read(homeRecentVisitsProvider.notifier).load();
   }
 
@@ -102,7 +99,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.invalidate(dashboardCountsProvider);
-      ref.read(appCollectionsProvider.notifier).clearExpiredCartItems();
       ref.read(homeRecentVisitsProvider.notifier).load();
       if (!ref.read(isOfflineProvider)) {
         ref.read(syncProvider.notifier).reconcileInBackground();
@@ -524,7 +520,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                           child: _ActivityCard(
                             title: context.l10n.t('sales'),
                             value: formatUzs(
-                              user?.salesAmount ?? 0,
+                              dashboardCounts?.salesTodayAmount ??
+                                  user?.salesAmount ??
+                                  0,
                               short: true,
                             ),
                             subtitle: 'UZS ${context.l10n.t('forToday')}',

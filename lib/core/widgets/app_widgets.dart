@@ -122,6 +122,15 @@ String formatUzs(double amount, {bool short = false}) {
   return '$formatted UZS';
 }
 
+String formatUzsPrecise(double amount) {
+  final parts = amount.toStringAsFixed(2).split('.');
+  final whole = parts.first.replaceAllMapped(
+    RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+    (match) => '${match[1]} ',
+  );
+  return '$whole.${parts.last} UZS';
+}
+
 // ─── LimaCard ────────────────────────────────────────────────────────────────
 class LimaCard extends StatelessWidget {
   final Widget child;

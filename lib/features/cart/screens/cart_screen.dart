@@ -28,9 +28,6 @@ class _CartScreenState extends ConsumerState<CartScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(appCollectionsProvider.notifier).clearExpiredCartItems();
-    });
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -144,7 +141,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                             const Divider(height: 10, color: AppColors.divider),
                             _summaryRow(
                               context.l10n.t('totalAmount'),
-                              formatUzs(state.cartTotal),
+                              formatUzsPrecise(state.cartTotal),
                               valueColor: AppColors.primary,
                               keyWeight: FontWeight.w700,
                             ),
@@ -198,7 +195,11 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                   vertical: 4,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFF3DB),
+                  color:
+                      isCartItemExpired(group.addedAt) ||
+                          isCartItemNearExpiry(group.addedAt)
+                      ? AppColors.error.withValues(alpha: 0.12)
+                      : const Color(0xFFFFF3DB),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
@@ -206,7 +207,11 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                   style: GoogleFonts.manrope(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: const Color(0xFFE3A335),
+                    color:
+                        isCartItemExpired(group.addedAt) ||
+                            isCartItemNearExpiry(group.addedAt)
+                        ? AppColors.error
+                        : const Color(0xFFE3A335),
                   ),
                 ),
               ),
@@ -262,7 +267,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                       ),
                     ),
                     Text(
-                      formatUzs(group.total),
+                      formatUzsPrecise(group.total),
                       style: GoogleFonts.manrope(
                         fontSize: 18,
                         fontWeight: FontWeight.w700,
@@ -424,6 +429,22 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                     color: AppColors.secondaryText,
                   ),
                 ),
+                if (cartStockWarningKey(item.stock, item.quantity)
+                    case final warningKey?)
+                  Text(
+                    context.l10n.t(
+                      warningKey,
+                      args: {
+                        'available': '${item.stock ?? 0}',
+                        'required': '${item.quantity}',
+                      },
+                    ),
+                    style: GoogleFonts.manrope(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.error,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -437,7 +458,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
           ),
           const SizedBox(width: 8),
           Text(
-            formatUzs(item.total),
+            formatUzsPrecise(item.total),
             style: GoogleFonts.manrope(
               fontSize: 18,
               fontWeight: FontWeight.w700,
@@ -449,6 +470,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
             onTap: () => notifier.updateCartQuantity(
               item.drugId,
               0,
+              currentStockId: item.currentStockId,
               pharmacyId: item.pharmacyId,
               cartId: item.cartId,
               prepaymentPercent: group.prepaymentPercent,
@@ -498,6 +520,16 @@ class _CartScreenState extends ConsumerState<CartScreen> {
       prepaymentPercent: group.prepaymentPercent,
       buyerType: group.buyerType,
       contractId: group.contractId,
+      pricingTerms: group.marginId != null && group.paymentVariantId != null
+          ? PharmacyOrderPricingTerms(
+              paymentVariantId: group.paymentVariantId!,
+              marginId: group.marginId!,
+              marginPercent: group.marginPercent,
+              contractId: group.contractId,
+              prepaymentPercent: group.prepaymentPercent,
+              isWholesaler: group.buyerType == 1,
+            )
+          : null,
       cartId: group.cartId,
       fromCart: true,
       plannedVisitId: group.plannedVisitId,
@@ -561,6 +593,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
   }
 
   String _remainingLabel(BuildContext context, String? iso) {
+    if (isCartItemExpired(iso)) return context.l10n.t('cartExpired');
     if (iso == null || iso.isEmpty) {
       return context.l10n.t('hoursMinFormat', args: {'h': '12', 'm': '00'});
     }
@@ -586,16 +619,12 @@ class _CartScreenState extends ConsumerState<CartScreen> {
       final prepayment = item.prepaymentPercent ?? 100;
       final buyerType = item.buyerType ?? 0;
       final key = item.cartId != null
-          ? 'server:${item.cartId}:$prepayment:$buyerType:${item.contractId ?? 0}:${item.plannedVisitId ?? 0}'
-          : 'pharmacy:${item.pharmacyId ?? 0}:${item.pharmacyName ?? ''}:$prepayment:$buyerType:${item.contractId ?? 0}:${item.plannedVisitId ?? 0}';
+          ? 'server:${item.cartId}:$prepayment:$buyerType:${item.contractId ?? 0}:${item.marginId ?? 0}:${item.paymentVariantId ?? 0}:${item.marginPercent ?? 0}:${item.plannedVisitId ?? 0}'
+          : 'pharmacy:${item.pharmacyId ?? 0}:${item.pharmacyName ?? ''}:$prepayment:$buyerType:${item.contractId ?? 0}:${item.marginId ?? 0}:${item.paymentVariantId ?? 0}:${item.marginPercent ?? 0}:${item.plannedVisitId ?? 0}';
       byKey.putIfAbsent(key, () => <CartItemSnapshot>[]).add(item);
     }
     final groups = byKey.values.map(_CartGroup.fromItems).toList();
-    groups.sort((a, b) {
-      final aDate = DateTime.tryParse(a.addedAt ?? '') ?? DateTime(1970);
-      final bDate = DateTime.tryParse(b.addedAt ?? '') ?? DateTime(1970);
-      return aDate.compareTo(bDate);
-    });
+    // Map insertion order preserves the server GET /cart sequence, matching web.
     return groups;
   }
 }

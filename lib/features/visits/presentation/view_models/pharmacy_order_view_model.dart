@@ -61,6 +61,7 @@ class PharmacyOrderViewModelConfig {
   final int pharmacyId;
   final String organizationName;
   final bool fromCart;
+  final bool offline;
   final int? checkoutCartId;
   final int prepaymentPercent;
   final int buyerType;
@@ -73,11 +74,13 @@ class PharmacyOrderViewModelConfig {
   final Map<int, Drug> initialDrugs;
   final List<CartItemSnapshot> cartItems;
   final int? plannedVisitId;
+  final int? sourceVisitId;
 
   const PharmacyOrderViewModelConfig({
     required this.pharmacyId,
     this.organizationName = '',
     required this.fromCart,
+    this.offline = false,
     required this.checkoutCartId,
     required this.prepaymentPercent,
     required this.buyerType,
@@ -90,6 +93,7 @@ class PharmacyOrderViewModelConfig {
     required this.initialDrugs,
     required this.cartItems,
     this.plannedVisitId,
+    this.sourceVisitId,
   });
 
   bool cartItemBelongsToCurrentOrder(CartItemSnapshot item) {
@@ -185,6 +189,8 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
   final PharmacyOrderViewModelConfig config;
   int _priceRefreshGeneration = 0;
 
+  static int _selectionKey(Drug drug) => drug.currentStockId ?? drug.id;
+
   PharmacyOrderViewModel(
     this._repository,
     this._submitPharmacyOrder,
@@ -206,11 +212,12 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
 
     if (config.fromCart) {
       for (final item in config.cartItems) {
+        final selectionKey = item.currentStockId ?? item.drugId;
         if (!config.cartItemBelongsToCurrentOrder(item) ||
-            !state.quantities.containsKey(item.drugId)) {
+            !state.quantities.containsKey(selectionKey)) {
           continue;
         }
-        merged[item.drugId] = Drug(
+        merged[selectionKey] = Drug(
           id: item.drugId,
           name: item.name,
           manufacturer: item.manufacturer,
@@ -227,24 +234,50 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
     state = state.copyWith(drugs: Map.unmodifiable(merged));
 
     try {
-      final loaded = await _repository.getOrderDrugs();
+      final loaded = await _repository.getOrderDrugs(
+        organizationId: config.pharmacyId,
+        offline: config.offline,
+      );
       if (!mounted) return;
+      final lotsByBinding = <int, int>{};
+      for (final drug in loaded) {
+        final bindingId = drug.bindingDrugId ?? drug.id;
+        lotsByBinding.update(
+          bindingId,
+          (count) => count + 1,
+          ifAbsent: () => 1,
+        );
+      }
       for (final incoming in loaded) {
         final belongsToCatalog =
             !config.fromCart &&
             incoming.currentStockId != null &&
             incoming.bindingDrugId != null;
-        final belongsToCart =
-            config.fromCart && state.quantities.containsKey(incoming.id);
+        var selectionKey = _selectionKey(incoming);
+        var belongsToCart =
+            config.fromCart && state.quantities.containsKey(selectionKey);
+        if (config.fromCart && !belongsToCart) {
+          final bindingId = incoming.bindingDrugId ?? incoming.id;
+          final selectedMatches = state.selectedIds
+              .where((key) => state.drugs[key]?.id == incoming.id)
+              .toList(growable: false);
+          if (lotsByBinding[bindingId] == 1 && selectedMatches.length == 1) {
+            selectionKey = selectedMatches.single;
+            belongsToCart = true;
+          }
+        }
         if (!belongsToCatalog && !belongsToCart) continue;
-        final existing = merged[incoming.id];
-        merged[incoming.id] = _mergeDrug(
+        final existing = merged[selectionKey];
+        merged[selectionKey] = _mergeDrug(
           incoming,
           existing,
-          preserveExistingPrice: config.marginId != null,
+          preserveExistingPrice: config.fromCart || config.marginId != null,
         );
       }
       state = state.copyWith(drugs: Map.unmodifiable(merged), isLoading: false);
+      if (!config.offline && state.selectedIds.isNotEmpty) {
+        await refreshCalculatedPrices(companyId: config.selectedCompanyId);
+      }
     } catch (error) {
       if (!mounted) return;
       state = state.copyWith(isLoading: false, error: '$error');
@@ -299,6 +332,7 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
         salePrice: drug.price,
         incomeDetailingId: drug.currentStockId,
         bindingDrugId: drug.bindingDrugId,
+        dictionaryDrugId: drug.dictionaryDrugId,
         serialNumber: drug.serialNumber,
         expiryDate: drug.expiryDate,
       );
@@ -319,36 +353,13 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
       orderTotal: state.total,
       lines: lines.lines,
     );
-    return preview == null ? null : _keepListPrices(preview);
-  }
-
-  /// Same rule as the web: a price-list `sale_price` stays on the line and the
-  /// calculation only prices the lines without one.
-  PharmacyOrderPricingPreview _keepListPrices(
-    PharmacyOrderPricingPreview preview,
-  ) {
-    final listPriced = {
-      for (final drug in state.drugs.values)
-        if (drug.hasListPrice && drug.currentStockId != null)
-          drug.currentStockId!: drug.price,
-    };
-    return PharmacyOrderPricingPreview(
-      terms: preview.terms,
-      lines: List.unmodifiable(
-        preview.lines.map((line) {
-          final price = listPriced[line.incomeDetailingId];
-          return price == null ? line : line.copyWith(salePrice: price);
-        }),
-      ),
-    );
+    return preview;
   }
 
   /// Puts calculated prices on selected lines the price list left unpriced.
   /// Only the latest request applies: markup depends on the order sum, so an
   /// older response describes quantities that no longer exist.
   Future<void> refreshCalculatedPrices({int? companyId}) async {
-    final selected = state.selectedIds.map((id) => state.drugs[id]);
-    if (selected.every((drug) => drug?.hasListPrice ?? true)) return;
     final generation = ++_priceRefreshGeneration;
     setActionLocked(true);
     try {
@@ -408,7 +419,7 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
             prepaymentPercent: config.prepaymentPercent,
             isWholesaler: config.buyerType == 1,
           );
-    var pricesAlreadyCalculated = config.marginId != null;
+    var pricesAlreadyCalculated = false;
     if (!context.isOffline) {
       if (pricingTerms == null) {
         try {
@@ -422,7 +433,7 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
           );
           pricingTerms = pricingPreview?.terms;
           if (pricingPreview != null) {
-            orderLines = _keepListPrices(pricingPreview).lines;
+            orderLines = pricingPreview.lines;
             pricesAlreadyCalculated = true;
           }
         } catch (error) {
@@ -452,6 +463,7 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
     try {
       final draft = PharmacyOrderDraft(
         plannedVisitId: config.plannedVisitId,
+        sourceVisitId: config.sourceVisitId,
         organizationId: config.pharmacyId,
         organizationName: config.organizationName,
         organizationInn: context.organizationInn,
@@ -483,6 +495,7 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
           orderUserId: context.orderUserId,
           organizationId: config.pharmacyId,
           plannedVisitId: config.plannedVisitId,
+          sourceVisitId: config.sourceVisitId,
           pricingTerms: pricingTerms!,
           isWholesaler: config.buyerType == 1,
           orderComment: context.comment,
@@ -517,6 +530,7 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
         final submission = submissionResult.requireValue;
         await _draftRepository.markSubmitted(
           localVisitId: localId,
+          plannedVisitId: config.plannedVisitId,
           submission: submission,
           pricingTerms: pricingTerms,
           prepaymentPercent: config.prepaymentPercent,
@@ -586,9 +600,12 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
       documentsCount: incoming.documentsCount,
       currentStockId: incoming.currentStockId ?? existing?.currentStockId,
       bindingDrugId: incoming.bindingDrugId ?? existing?.bindingDrugId,
+      dictionaryDrugId: incoming.dictionaryDrugId ?? existing?.dictionaryDrugId,
       imageUrl: incoming.imageUrl ?? existing?.imageUrl,
       unitsPerPackage: incoming.unitsPerPackage ?? existing?.unitsPerPackage,
-      hasListPrice: incoming.hasListPrice || (existing?.hasListPrice ?? false),
+      hasListPrice: preserveExistingPrice
+          ? incoming.hasListPrice || (existing?.hasListPrice ?? false)
+          : incoming.hasListPrice,
     );
   }
 }

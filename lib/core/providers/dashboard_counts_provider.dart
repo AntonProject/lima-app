@@ -8,6 +8,7 @@ class DashboardCounts {
   final int pharmacyTodayCount;
   final int visitsTotalCount;
   final int uniqueVisitedDoctorsCount;
+  final double? salesTodayAmount;
 
   /// False when the local visits read itself failed (e.g. DB error), so the
   /// counts below are a fallback zero rather than a genuinely empty day —
@@ -20,6 +21,7 @@ class DashboardCounts {
     required this.pharmacyTodayCount,
     required this.visitsTotalCount,
     required this.uniqueVisitedDoctorsCount,
+    this.salesTodayAmount,
     this.isReliable = true,
   });
 }
@@ -36,10 +38,12 @@ final dashboardCountsProvider = FutureProvider.autoDispose<DashboardCounts>((
   int localPharmacy = 0;
   int totalVisits = 0;
   int uniqueDoctors = 0;
+  double? salesTodayAmount;
 
   try {
     final stats = await db.getCachedStat('daily_stats');
     if (stats != null) {
+      salesTodayAmount = parseDailySalesTotal(stats);
       final lpu =
           (stats['lpu'] as num?)?.toInt() ??
           (stats['total_lpu_visits'] as num?)?.toInt() ??
@@ -69,20 +73,16 @@ final dashboardCountsProvider = FutureProvider.autoDispose<DashboardCounts>((
     totalVisits = rows.length;
     final now = DateTime.now();
     final todayRows = rows.where((row) {
-      final dt = DateTime.tryParse('${row['created_at'] ?? ''}');
+      final parsed = DateTime.tryParse('${row['created_at'] ?? ''}');
+      final dt = parsed?.toLocal();
       if (dt == null) return false;
       return dt.year == now.year && dt.month == now.month && dt.day == now.day;
     }).toList();
 
     localToday = todayRows.length;
-    localLpu = todayRows.where((row) {
-      final type = '${row['visit_type'] ?? ''}'.toLowerCase();
-      return type == 'lpu' || type == 'circle';
-    }).length;
-    localPharmacy = todayRows.where((row) {
-      final type = '${row['visit_type'] ?? ''}'.toLowerCase();
-      return type != 'lpu' && type != 'circle' && type.isNotEmpty;
-    }).length;
+    final localCategories = countLocalVisitCategories(todayRows);
+    localLpu = localCategories.lpu;
+    localPharmacy = localCategories.pharmacy;
 
     final doctorIds = rows
         .map((row) => (row['doctor_id'] as num?)?.toInt())
@@ -123,9 +123,35 @@ final dashboardCountsProvider = FutureProvider.autoDispose<DashboardCounts>((
     pharmacyTodayCount: useLocal ? localPharmacy : cachedPharmacy,
     visitsTotalCount: totalVisits,
     uniqueVisitedDoctorsCount: uniqueDoctors,
+    salesTodayAmount: salesTodayAmount,
     isReliable: isReliable,
   );
 });
+
+({int lpu, int pharmacy}) countLocalVisitCategories(
+  Iterable<Map<String, dynamic>> rows,
+) {
+  var lpu = 0;
+  var pharmacy = 0;
+  for (final row in rows) {
+    final type = '${row['visit_type'] ?? ''}'.toLowerCase();
+    if (type == 'lpu') {
+      lpu++;
+    } else if (type.isNotEmpty) {
+      // Pharmacy circles and other pharmacy visit types match the web's
+      // visit-format classification.
+      pharmacy++;
+    }
+  }
+  return (lpu: lpu, pharmacy: pharmacy);
+}
+
+double? parseDailySalesTotal(Map<String, dynamic> stats) {
+  final value = stats['total_orders_sum'] ?? stats['totalOrdersSum'];
+  if (value is num) return value.toDouble();
+  if (value is String) return double.tryParse(value.trim());
+  return null;
+}
 
 String _safeString(Object? v, {String fallback = ''}) {
   if (v == null) return fallback;

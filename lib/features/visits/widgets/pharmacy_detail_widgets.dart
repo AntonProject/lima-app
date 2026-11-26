@@ -190,7 +190,9 @@ extension _PharmacyDetailScreenUi on _PharmacyDetailScreenState {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    added
+                                    added == null
+                                        ? context.l10n.t('favoriteUpdateFailed')
+                                        : added
                                         ? context.l10n.t('addedToFav')
                                         : context.l10n.t('removedFromFav'),
                                   ),
@@ -287,40 +289,44 @@ extension _PharmacyDetailScreenUi on _PharmacyDetailScreenState {
                         borderRadius: BorderRadius.circular(16),
                         boxShadow: shadowSm,
                       ),
-                      child: ListTile(
-                        leading: Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: AppColors.iconBgBlue,
-                            borderRadius: BorderRadius.circular(10),
+                      child: Material(
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(16),
+                        child: ListTile(
+                          leading: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: AppColors.iconBgBlue,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.history_rounded,
+                              color: AppColors.primary,
+                              size: 20,
+                            ),
                           ),
-                          child: const Icon(
-                            Icons.history_rounded,
-                            color: AppColors.primary,
-                            size: 20,
+                          title: Text(
+                            context.l10n.t('orderHistory'),
+                            style: GoogleFonts.manrope(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
-                        title: Text(
-                          context.l10n.t('orderHistory'),
-                          style: GoogleFonts.manrope(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
+                          trailing: const Icon(
+                            Icons.chevron_right,
+                            color: AppColors.hintText,
                           ),
-                        ),
-                        trailing: const Icon(
-                          Icons.chevron_right,
-                          color: AppColors.hintText,
-                        ),
-                        onTap: () => context.push(
-                          Uri(
-                            path: '/visits/history',
-                            queryParameters: {
-                              'type': 'pharmacy',
-                              'orgId': '${widget.pharmacyId}',
-                              'openFirst': '1',
-                            },
-                          ).toString(),
+                          onTap: () => context.push(
+                            Uri(
+                              path: '/visits/history',
+                              queryParameters: {
+                                'type': 'pharmacy',
+                                'orgId': '${widget.pharmacyId}',
+                                'openFirst': '1',
+                              },
+                            ).toString(),
+                          ),
                         ),
                       ),
                     ),

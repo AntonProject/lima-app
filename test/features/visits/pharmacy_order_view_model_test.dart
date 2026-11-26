@@ -16,7 +16,10 @@ class _FakeDrugCatalogueRepository implements DrugCatalogueRepository {
   const _FakeDrugCatalogueRepository(this.drugs);
 
   @override
-  Future<List<Drug>> getOrderDrugs() async => drugs;
+  Future<List<Drug>> getOrderDrugs({
+    int? organizationId,
+    bool offline = false,
+  }) async => drugs;
 }
 
 class _FakePharmacyOrderRepository implements PharmacyOrderRepository {
@@ -30,6 +33,9 @@ class _FakePharmacyOrderRepository implements PharmacyOrderRepository {
   bool? submittedWholesale;
   double? calculatedPrice;
   double? submittedLatitude;
+  int? submittedSourceVisitId;
+  bool submittedPricesAlreadyCalculated = false;
+  int calculationCalls = 0;
 
   @override
   Future<bool> supportsWholesaleOrders({int? companyId}) async => true;
@@ -62,6 +68,7 @@ class _FakePharmacyOrderRepository implements PharmacyOrderRepository {
     int? contractId,
     double? orderTotal,
   }) async {
+    calculationCalls++;
     if (returnNoPriceMatrix) return null;
     return PharmacyOrderPricingPreview(
       terms: PharmacyOrderPricingTerms(
@@ -110,6 +117,7 @@ class _FakePharmacyOrderRepository implements PharmacyOrderRepository {
     required int orderUserId,
     required int organizationId,
     int? plannedVisitId,
+    int? sourceVisitId,
     required PharmacyOrderPricingTerms pricingTerms,
     required bool isWholesaler,
     required String orderComment,
@@ -122,6 +130,8 @@ class _FakePharmacyOrderRepository implements PharmacyOrderRepository {
     submittedTerms = pricingTerms;
     submittedWholesale = isWholesaler;
     submittedLatitude = latitude;
+    submittedSourceVisitId = sourceVisitId;
+    submittedPricesAlreadyCalculated = pricesAlreadyCalculated;
     return const PharmacyOrderSubmission(
       request: {'ok': true},
       response: {'visit_id': 123},
@@ -145,6 +155,7 @@ class _FakePharmacyOrderDraftRepository
   @override
   Future<void> markSubmitted({
     required int localVisitId,
+    int? plannedVisitId,
     required PharmacyOrderSubmission submission,
     required PharmacyOrderPricingTerms pricingTerms,
     required int prepaymentPercent,
@@ -180,6 +191,7 @@ PharmacyOrderViewModelConfig _submissionConfig({
   required int prepaymentPercent,
   required int buyerType,
   int? marginId,
+  int? sourceVisitId,
 }) {
   return PharmacyOrderViewModelConfig(
     pharmacyId: 458,
@@ -189,9 +201,10 @@ PharmacyOrderViewModelConfig _submissionConfig({
     checkoutCartId: null,
     prepaymentPercent: prepaymentPercent,
     buyerType: buyerType,
-    initialQuantities: const {5: 1},
+    sourceVisitId: sourceVisitId,
+    initialQuantities: const {2194: 1},
     initialDrugs: const {
-      5: Drug(
+      2194: Drug(
         id: 5,
         name: 'Drug',
         manufacturer: 'Manufacturer',
@@ -206,6 +219,55 @@ PharmacyOrderViewModelConfig _submissionConfig({
 }
 
 void main() {
+  test('keeps separate stock lots for the same bound drug', () async {
+    final viewModel = _createViewModel(
+      const _FakeDrugCatalogueRepository([
+        Drug(
+          id: 7,
+          name: 'Drug',
+          manufacturer: 'Maker',
+          price: 100,
+          stock: 5,
+          currentStockId: 701,
+          bindingDrugId: 7,
+        ),
+        Drug(
+          id: 7,
+          name: 'Drug',
+          manufacturer: 'Maker',
+          price: 120,
+          stock: 8,
+          currentStockId: 702,
+          bindingDrugId: 7,
+        ),
+      ]),
+      const PharmacyOrderViewModelConfig(
+        pharmacyId: 458,
+        fromCart: false,
+        checkoutCartId: null,
+        prepaymentPercent: 100,
+        buyerType: 0,
+        initialQuantities: {},
+        initialDrugs: {},
+        cartItems: [],
+      ),
+    );
+    addTearDown(viewModel.dispose);
+
+    await viewModel.load();
+    viewModel.increment(701);
+    viewModel.increment(702);
+
+    expect(viewModel.state.drugs.keys, unorderedEquals([701, 702]));
+    expect(viewModel.buildSelectedLines().lines, hasLength(2));
+    expect(
+      viewModel.buildSelectedLines().lines.map(
+        (line) => line.incomeDetailingId,
+      ),
+      unorderedEquals([701, 702]),
+    );
+  });
+
   test('calculates amount due from the selected prepayment percent', () {
     const state = PharmacyOrderViewState(
       drugs: {
@@ -248,7 +310,7 @@ void main() {
       checkoutCartId: null,
       prepaymentPercent: 0,
       buyerType: 0,
-      initialQuantities: const {5: 1},
+      initialQuantities: const {9: 1},
       initialDrugs: const {},
       cartItems: const [cartItem],
     );
@@ -270,10 +332,10 @@ void main() {
 
     await viewModel.load();
 
-    expect(viewModel.state.selectedIds, [5]);
-    expect(viewModel.state.drugs[5]?.name, 'Server name');
-    expect(viewModel.state.drugs[5]?.currentStockId, 11);
-    expect(viewModel.state.quantities[5], 1);
+    expect(viewModel.state.selectedIds, [9]);
+    expect(viewModel.state.drugs[9]?.name, 'Server name');
+    expect(viewModel.state.drugs[9]?.currentStockId, 11);
+    expect(viewModel.state.quantities[9], 1);
     expect(viewModel.state.hasInvalidQuantities, isFalse);
   });
 
@@ -350,7 +412,68 @@ void main() {
     expect(drafts.markedSubmission?.remoteId, 123);
   });
 
-  test('keeps price-list prices and calculates only the others', () async {
+  test('passes the source visit ID when editing a historical order', () async {
+    final repository = _FakePharmacyOrderRepository();
+    final viewModel = PharmacyOrderViewModel(
+      const _FakeDrugCatalogueRepository([]),
+      SubmitPharmacyOrder(repository),
+      _FakePharmacyOrderDraftRepository(),
+      _submissionConfig(
+        prepaymentPercent: 50,
+        buyerType: 0,
+        marginId: 22,
+        sourceVisitId: 105277,
+      ),
+      autoLoad: false,
+    );
+    addTearDown(viewModel.dispose);
+
+    final result = await viewModel.submitOrder(
+      const PharmacyOrderSubmitContext(
+        orderUserId: 992,
+        medicalRepName: 'Anton Dev',
+        userCompanyId: 2,
+        organizationInn: 123,
+        isOffline: false,
+        comment: '',
+      ),
+    );
+
+    expect(result.status, PharmacyOrderSubmissionStatus.sent);
+    expect(repository.submittedSourceVisitId, 105277);
+  });
+
+  test(
+    'calculates list prices with the selected margin before order submit',
+    () async {
+      final repository = _FakePharmacyOrderRepository();
+      final viewModel = PharmacyOrderViewModel(
+        const _FakeDrugCatalogueRepository([]),
+        SubmitPharmacyOrder(repository),
+        _FakePharmacyOrderDraftRepository(),
+        _submissionConfig(prepaymentPercent: 50, buyerType: 0, marginId: 22),
+        autoLoad: false,
+      );
+      addTearDown(viewModel.dispose);
+
+      final result = await viewModel.submitOrder(
+        const PharmacyOrderSubmitContext(
+          orderUserId: 992,
+          medicalRepName: 'Anton Dev',
+          userCompanyId: 2,
+          organizationInn: 123,
+          isOffline: false,
+          comment: '',
+        ),
+      );
+
+      expect(result.status, PharmacyOrderSubmissionStatus.sent);
+      expect(repository.submittedTerms?.marginId, 22);
+      expect(repository.submittedPricesAlreadyCalculated, isFalse);
+    },
+  );
+
+  test('uses calculated prices for both list and unpriced lines', () async {
     final viewModel = PharmacyOrderViewModel(
       const _FakeDrugCatalogueRepository([]),
       SubmitPharmacyOrder(
@@ -365,9 +488,9 @@ void main() {
         prepaymentPercent: 100,
         buyerType: 0,
         marginId: 8,
-        initialQuantities: {1: 1, 2: 1},
+        initialQuantities: {11: 1, 22: 1},
         initialDrugs: {
-          1: Drug(
+          11: Drug(
             id: 1,
             name: 'List priced',
             manufacturer: 'M',
@@ -377,7 +500,7 @@ void main() {
             bindingDrugId: 1,
             hasListPrice: true,
           ),
-          2: Drug(
+          22: Drug(
             id: 2,
             name: 'Base priced',
             manufacturer: 'M',
@@ -395,15 +518,15 @@ void main() {
 
     await viewModel.refreshCalculatedPrices();
 
-    expect(viewModel.state.drugs[1]?.price, 100);
-    expect(viewModel.state.drugs[2]?.price, 250);
+    expect(viewModel.state.drugs[11]?.price, 250);
+    expect(viewModel.state.drugs[22]?.price, 250);
     expect(viewModel.state.isActionLocked, isFalse);
 
     final preview = await viewModel.calculateSelectedPricing();
-    expect(preview?.lines.map((line) => line.salePrice), [100, 250]);
+    expect(preview?.lines.map((line) => line.salePrice), [250, 250]);
   });
 
-  test('skips the calculation when every line has a list price', () async {
+  test('recalculates lines even when every line has a list price', () async {
     final repository = _FakePharmacyOrderRepository()..calculatedPrice = 250;
     final viewModel = PharmacyOrderViewModel(
       const _FakeDrugCatalogueRepository([]),
@@ -417,9 +540,9 @@ void main() {
         prepaymentPercent: 100,
         buyerType: 0,
         marginId: 8,
-        initialQuantities: {1: 1},
+        initialQuantities: {11: 1},
         initialDrugs: {
-          1: Drug(
+          11: Drug(
             id: 1,
             name: 'List priced',
             manufacturer: 'M',
@@ -438,9 +561,94 @@ void main() {
 
     await viewModel.refreshCalculatedPrices();
 
-    expect(viewModel.state.drugs[1]?.price, 100);
+    expect(viewModel.state.drugs[11]?.price, 250);
+    expect(repository.calculationCalls, 1);
     expect(viewModel.state.isActionLocked, isFalse);
   });
+
+  test(
+    'loads calculated prices before showing the selected order lines',
+    () async {
+      final repository = _FakePharmacyOrderRepository()
+        ..calculatedPrice = 67200;
+      final viewModel = PharmacyOrderViewModel(
+        const _FakeDrugCatalogueRepository([]),
+        SubmitPharmacyOrder(repository),
+        _FakePharmacyOrderDraftRepository(),
+        _submissionConfig(prepaymentPercent: 50, buyerType: 0, marginId: 22),
+        autoLoad: false,
+      );
+      addTearDown(viewModel.dispose);
+
+      await viewModel.load();
+
+      expect(repository.calculationCalls, 1);
+      expect(viewModel.state.drugs[2194]?.price, 67200);
+    },
+  );
+
+  test(
+    'keeps server cart sale price when refreshed catalogue has base price',
+    () async {
+      final viewModel = PharmacyOrderViewModel(
+        const _FakeDrugCatalogueRepository([
+          Drug(
+            id: 1,
+            name: 'DINDROL',
+            manufacturer: 'Test maker',
+            price: 175000,
+            stock: 5,
+            currentStockId: 2194,
+            bindingDrugId: 109,
+            hasListPrice: true,
+          ),
+        ]),
+        SubmitPharmacyOrder(_FakePharmacyOrderRepository()),
+        _FakePharmacyOrderDraftRepository(),
+        const PharmacyOrderViewModelConfig(
+          pharmacyId: 458,
+          organizationName: 'M7 DORIXONA',
+          fromCart: true,
+          checkoutCartId: 1300,
+          prepaymentPercent: 100,
+          buyerType: 0,
+          initialQuantities: {2194: 1},
+          initialDrugs: {
+            2194: Drug(
+              id: 1,
+              name: 'DINDROL',
+              manufacturer: 'Test maker',
+              price: 235200,
+              stock: 5,
+              currentStockId: 2194,
+              bindingDrugId: 109,
+            ),
+          },
+          cartItems: [
+            CartItemSnapshot(
+              drugId: 1,
+              name: 'DINDROL',
+              manufacturer: 'Test maker',
+              price: 235200,
+              quantity: 1,
+              pharmacyId: 458,
+              cartId: 1300,
+              currentStockId: 2194,
+              prepaymentPercent: 100,
+              buyerType: 0,
+              bindingDrugId: 109,
+            ),
+          ],
+        ),
+      );
+      addTearDown(viewModel.dispose);
+
+      await viewModel.load();
+
+      expect(viewModel.state.drugs[2194]?.price, 235200);
+      expect(viewModel.state.total, 235200);
+    },
+  );
 
   test('stops before saving when required location is missing', () async {
     final repository = _FakePharmacyOrderRepository()

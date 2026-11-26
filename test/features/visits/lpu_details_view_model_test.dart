@@ -39,6 +39,13 @@ class _FakeDoctorsDirectoryRepository implements DoctorsDirectoryRepository {
       .firstOrNull;
 
   @override
+  Future<List<int>> getOrganizationIds(int doctorId) async => localDoctors
+      .followedBy(remoteDoctors)
+      .where((doctor) => doctor.id == doctorId && doctor.organisationId > 0)
+      .map((doctor) => doctor.organisationId)
+      .toList(growable: false);
+
+  @override
   Future<Map<int, int>> getVisitCountsByDoctorIds(List<int> doctorIds) async =>
       {
         for (final id in doctorIds)

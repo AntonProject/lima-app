@@ -69,6 +69,7 @@ class PharmacyOrderRouteLine {
   final int? remainsStock;
   final int? currentStockId;
   final int? bindingDrugId;
+  final int? dictionaryDrugId;
   final int quantity;
   final String? imageUrl;
   final bool hasListPrice;
@@ -86,6 +87,7 @@ class PharmacyOrderRouteLine {
     this.remainsStock,
     this.currentStockId,
     this.bindingDrugId,
+    this.dictionaryDrugId,
     required this.quantity,
     this.imageUrl,
     this.hasListPrice = false,
@@ -102,6 +104,7 @@ class PharmacyOrderRouteData {
   final int? plannedVisitId;
   final int? contractId;
   final bool isLpuBooking;
+  final int? sourceVisitId;
 
   const PharmacyOrderRouteData({
     required this.lines,
@@ -113,6 +116,7 @@ class PharmacyOrderRouteData {
     this.plannedVisitId,
     this.contractId,
     this.isLpuBooking = false,
+    this.sourceVisitId,
   });
 }
 
@@ -148,6 +152,7 @@ class PharmacyOrderLocation {
 
 class PharmacyOrderDraft {
   final int? plannedVisitId;
+  final int? sourceVisitId;
   final int organizationId;
   final String organizationName;
   final int? organizationInn;
@@ -165,6 +170,7 @@ class PharmacyOrderDraft {
 
   const PharmacyOrderDraft({
     this.plannedVisitId,
+    this.sourceVisitId,
     required this.organizationId,
     required this.organizationName,
     this.organizationInn,

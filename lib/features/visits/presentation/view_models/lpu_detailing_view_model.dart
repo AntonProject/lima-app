@@ -9,7 +9,7 @@ class LpuDetailingViewState {
   final List<Drug> drugs;
   final Map<String, Drug> drugByName;
   final String query;
-  final Map<String, DrugStatus> statuses;
+  final Map<String, LpuDrugStatusSelection> statuses;
   final bool isLoading;
   final bool isActionLocked;
 
@@ -36,7 +36,7 @@ class LpuDetailingViewState {
     List<Drug>? drugs,
     Map<String, Drug>? drugByName,
     String? query,
-    Map<String, DrugStatus>? statuses,
+    Map<String, LpuDrugStatusSelection>? statuses,
     bool? isLoading,
     bool? isActionLocked,
   }) => LpuDetailingViewState(
@@ -89,8 +89,8 @@ class LpuDetailingViewModel extends StateNotifier<LpuDetailingViewState> {
 
   void setQuery(String query) => state = state.copyWith(query: query);
 
-  void setStatus(String drugName, DrugStatus? status) {
-    final statuses = Map<String, DrugStatus>.from(state.statuses);
+  void setStatus(String drugName, LpuDrugStatusSelection? status) {
+    final statuses = Map<String, LpuDrugStatusSelection>.from(state.statuses);
     if (status == null) {
       statuses.remove(drugName);
     } else {

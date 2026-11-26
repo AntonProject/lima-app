@@ -1,5 +1,25 @@
 # Статус рабочего дня: TODO
 
+## Актуальный статус · 2026-11-26
+
+Кодовая часть закрыта: выделены `WorkdayRepository`/`WorkdayRepositoryImpl`,
+feature flag/status/day types загружаются и кешируются независимо, очередь
+имеет retry/backoff, parking постоянных 4xx и после четырёх попыток, а parked
+событие не блокирует FIFO. Ошибка сохраняет HTTP-код и серверное сообщение.
+Интеграционные тесты подтверждают auth retry 401/403, 409 reconciliation и
+парковку 422, если статус сервера не показывает успешное применение.
+Проверки: `test/features/workday/`,
+`test/core/services/workday_retry_policy_test.dart`,
+`test/core/services/pending_workday_sync_service_test.dart`, полный Flutter
+suite 243/243 и `flutter analyze --no-pub` без ошибок.
+
+Открыты только dev/device сценарии: partial refresh при реальных отказах,
+координаты и start/end, 401/403, 409/422/reconciliation, холодный запуск и
+resume. 26.11 iPhone 16 Simulator (iOS 26.5) был авторизован, но workday
+экран/действия не проверялись; по просьбе пользователя simulator сейчас
+остановлен и стёрт, финальный smoke потребует повторного входа. Android UI
+smoke исключён по просьбе пользователя.
+
 Дата сверки: 2026-08-17
 Источник требований: `TZ_workday_status_mobile.md`
 Проверено на: `https://dev.lima.uz/api`

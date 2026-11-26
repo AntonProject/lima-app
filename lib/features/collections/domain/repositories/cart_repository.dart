@@ -10,4 +10,6 @@ abstract interface class CartRepository {
   Future<void> saveServerCart(CartServerDraft draft);
 
   Future<void> clearServerCart(int cartId);
+
+  Future<void> deleteServerCartItem(int cartItemId);
 }

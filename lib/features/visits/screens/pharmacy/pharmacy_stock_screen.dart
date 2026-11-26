@@ -40,13 +40,16 @@ class _PharmacyStockScreenState extends ConsumerState<PharmacyStockScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => ref.read(pharmacyStockViewModelProvider.notifier).load(),
+      (_) => ref
+          .read(pharmacyStockViewModelProvider.notifier)
+          .load(organizationId: widget.pharmacyId),
     );
   }
 
   Future<void> _openQtyDialog(Drug drug) async {
     final viewState = ref.read(pharmacyStockViewModelProvider);
-    final initial = viewState.quantities[drug.id] ?? 0;
+    final selectionKey = drug.currentStockId ?? drug.id;
+    final initial = viewState.quantities[selectionKey] ?? 0;
     final available = viewState.availableStock(drug);
     final result = await showAppSheet<int>(
       context,
@@ -64,7 +67,7 @@ class _PharmacyStockScreenState extends ConsumerState<PharmacyStockScreen> {
     if (result == null || !mounted) return;
     ref
         .read(pharmacyStockViewModelProvider.notifier)
-        .setQuantity(drug.id, result);
+        .setQuantity(selectionKey, result);
   }
 
   int _availableStock(Drug drug) => drug.remainsStock ?? drug.stock ?? 0;
@@ -76,8 +79,11 @@ class _PharmacyStockScreenState extends ConsumerState<PharmacyStockScreen> {
     if (viewState.isActionLocked) return;
     final selected = <int, Drug>{
       for (final e in viewState.quantities.entries)
-        if (e.value > 0 && viewState.drugs.any((d) => d.id == e.key))
-          e.key: viewState.drugs.firstWhere((d) => d.id == e.key),
+        if (e.value > 0 &&
+            viewState.drugs.any((d) => (d.currentStockId ?? d.id) == e.key))
+          e.key: viewState.drugs.firstWhere(
+            (d) => (d.currentStockId ?? d.id) == e.key,
+          ),
     };
     if (selected.isEmpty || viewState.hasInvalidSelectedQty) return;
     final result = await Navigator.of(context).push<PharmacyStockSubmitPayload>(
@@ -143,8 +149,9 @@ class _PharmacyStockScreenState extends ConsumerState<PharmacyStockScreen> {
           );
         })
         .toList(growable: false);
+    late final VisitWriteResult writeResult;
     try {
-      await ref
+      writeResult = await ref
           .read(visitWriteRepositoryProvider)
           .complete(
             CompletedVisitDraft(
@@ -169,19 +176,30 @@ class _PharmacyStockScreenState extends ConsumerState<PharmacyStockScreen> {
       // The repository keeps a failed remote write queued for retry.
     } catch (error) {
       logSwallowed(error, 'PharmacyStockScreen.saveVisit');
+      viewModel.unlockAction();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.l10n.t('syncSendError', args: {'message': '$error'}),
+            ),
+          ),
+        );
+      }
+      return;
     }
     if (ref.read(isOfflineProvider)) {
       pulseOfflineBanner(ref);
     }
     if (!mounted) return;
-    await _showSuccessDialog();
+    await _showSuccessDialog(queuedForSync: writeResult.queuedForSync);
   }
 
   double _priceWithoutNds(double value) {
     return double.parse((value / 1.12).toStringAsFixed(2));
   }
 
-  Future<void> _showSuccessDialog() async {
+  Future<void> _showSuccessDialog({required bool queuedForSync}) async {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -216,7 +234,9 @@ class _PharmacyStockScreenState extends ConsumerState<PharmacyStockScreen> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  context.l10n.t('stockRemoved'),
+                  context.l10n.t(
+                    queuedForSync ? 'visitSavedLocalSync' : 'stockRemoved',
+                  ),
                   textAlign: TextAlign.center,
                   style: GoogleFonts.manrope(
                     fontSize: 18,

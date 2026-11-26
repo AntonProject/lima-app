@@ -8,6 +8,9 @@ class _CartGroup {
   final int prepaymentPercent;
   final int buyerType;
   final int? contractId;
+  final int? marginId;
+  final int? paymentVariantId;
+  final int? marginPercent;
   final int? plannedVisitId;
   final List<CartItemSnapshot> items;
 
@@ -19,12 +22,15 @@ class _CartGroup {
     required this.prepaymentPercent,
     required this.buyerType,
     required this.contractId,
+    required this.marginId,
+    required this.paymentVariantId,
+    required this.marginPercent,
     required this.plannedVisitId,
     required this.items,
   });
 
   String get identityKey =>
-      '${cartId ?? 0}:${pharmacyId ?? 0}:$prepaymentPercent:$buyerType:${plannedVisitId ?? 0}:$pharmacyName';
+      '${cartId ?? 0}:${pharmacyId ?? 0}:$prepaymentPercent:$buyerType:${contractId ?? 0}:${marginId ?? 0}:${paymentVariantId ?? 0}:${marginPercent ?? 0}:${plannedVisitId ?? 0}:$pharmacyName';
 
   int get count => items.fold(0, (sum, item) => sum + item.quantity);
   double get total => items.fold(0, (sum, item) => sum + item.total);
@@ -42,6 +48,9 @@ class _CartGroup {
       prepaymentPercent: first.prepaymentPercent ?? 100,
       buyerType: first.buyerType ?? 0,
       contractId: first.contractId,
+      marginId: first.marginId,
+      paymentVariantId: first.paymentVariantId,
+      marginPercent: first.marginPercent,
       plannedVisitId: first.plannedVisitId,
       items: List.unmodifiable(items),
     );

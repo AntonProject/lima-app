@@ -31,8 +31,13 @@ class VisitsRepositoryImpl
         VisitInteractionRepository {
   final LocalDatabase _db;
   final RemoteApiService _api;
+  final WorkdayLocationService _locationService;
 
-  VisitsRepositoryImpl(this._db, this._api);
+  VisitsRepositoryImpl(
+    this._db,
+    this._api, {
+    WorkdayLocationService locationService = const WorkdayLocationService(),
+  }) : _locationService = locationService;
 
   /// Broadcast of table names touched by local writes — lets screens refresh
   /// without polling (mirrors LocalDatabase.changes).
@@ -505,6 +510,7 @@ class VisitsRepositoryImpl
     required int orderUserId,
     required int organizationId,
     int? plannedVisitId,
+    int? sourceVisitId,
     int? companyId,
     int? paymentVariantId,
     int? marginId,
@@ -521,7 +527,7 @@ class VisitsRepositoryImpl
   }) => _api.createOrderVisitDebug(
     orderUserId: orderUserId,
     organizationId: organizationId,
-    visitId: plannedVisitId,
+    visitId: sourceVisitId ?? plannedVisitId,
     companyId: companyId,
     paymentVariantId: paymentVariantId,
     marginId: marginId,
@@ -541,18 +547,19 @@ class VisitsRepositoryImpl
   Future<PharmacyOrderLocation> resolveLocation({
     required bool isOffline,
   }) async {
-    final coordinates = await const WorkdayLocationService()
-        .currentOrFallback();
+    final coordinates = await _locationService.currentOrFallback();
     var isRequired = false;
     if (!isOffline) {
+      const key = 'pharmacy_geo_required';
       try {
-        isRequired =
-            await _api.getGlobalBoolean(
-              'feature.pharmacy.visits.geo.required',
-            ) ==
-            true;
+        final value = await _api.getGlobalBoolean(
+          'feature.pharmacy.visits.geo.required',
+        );
+        if (value != null) await _db.setSyncMeta(key, value.toString());
+        isRequired = value ?? true;
       } catch (error) {
         logSwallowed(error, 'VisitsRepositoryImpl.resolveLocation');
+        isRequired = _parseBool(await _db.getSyncMeta(key)) ?? true;
       }
     }
     return PharmacyOrderLocation(
@@ -567,6 +574,7 @@ class VisitsRepositoryImpl
     required int orderUserId,
     required int organizationId,
     int? plannedVisitId,
+    int? sourceVisitId,
     required PharmacyOrderPricingTerms pricingTerms,
     required bool isWholesaler,
     required String orderComment,
@@ -580,6 +588,7 @@ class VisitsRepositoryImpl
         orderUserId: orderUserId,
         organizationId: organizationId,
         plannedVisitId: plannedVisitId,
+        sourceVisitId: sourceVisitId,
         companyId: pricingTerms.companyId,
         paymentVariantId: pricingTerms.paymentVariantId,
         marginId: pricingTerms.marginId,

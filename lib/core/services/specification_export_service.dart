@@ -61,6 +61,24 @@ class SpecificationData {
 }
 
 class SpecificationExportService {
+  static DateTime dateFromHistory(String value, {DateTime? fallback}) {
+    final parsed = DateTime.tryParse(value.trim());
+    if (parsed != null) return parsed;
+    final parts = value.trim().split('.');
+    if (parts.length == 3) {
+      final day = int.tryParse(parts[0]);
+      final month = int.tryParse(parts[1]);
+      final year = int.tryParse(parts[2]);
+      if (day != null && month != null && year != null) {
+        final date = DateTime(year, month, day);
+        if (date.year == year && date.month == month && date.day == day) {
+          return date;
+        }
+      }
+    }
+    return fallback ?? DateTime.now();
+  }
+
   static double basePriceFromGross({
     required double grossPrice,
     required double? markupPercent,

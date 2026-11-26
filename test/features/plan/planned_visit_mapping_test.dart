@@ -68,6 +68,32 @@ void main() {
     expect(raw['visit_format_id'], 2);
   });
 
+  test(
+    'locally created plan preserves web-allowed empty doctor and format',
+    () {
+      final draft = PlannedVisitDraft(
+        organisationId: 4201,
+        organisationName: 'Тестовый ЛПУ',
+        organisationType: 'lpu',
+        doctorId: null,
+        doctorIds: const [],
+        doctorName: null,
+        assignedBy: 'Anton Dev',
+        city: null,
+        district: null,
+        visitDate: DateTime(2026, 7, 29),
+        comment: '',
+      );
+
+      final row = PlannedVisitMapper.toLocalRow(draft);
+      final raw = jsonDecode(row['raw_json'] as String) as Map;
+
+      expect(raw['doctor_ids'], isEmpty);
+      expect(raw['visit_format_id'], isNull);
+      expect(row['visit_format'], isNull);
+    },
+  );
+
   test('presentation model keeps doctor ids used to start the visit', () {
     final record = PlannedVisitRecord(
       localId: 1,

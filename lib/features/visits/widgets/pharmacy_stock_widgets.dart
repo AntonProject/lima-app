@@ -7,6 +7,21 @@ import '../../../../core/i18n/app_i18n.dart';
 import '../../../../core/models/models.dart';
 import '../../../../core/theme/app_theme.dart';
 
+String formatStockExpiryDate(String? value) {
+  if (value == null || value.isEmpty) return '—';
+  final isoDate = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(value);
+  if (isoDate != null) {
+    return '${isoDate.group(3)}.${isoDate.group(2)}.${isoDate.group(1)}';
+  }
+  return value.split('T').first;
+}
+
+String stockPackageValue(BuildContext context, Drug drug) {
+  final units = drug.unitsPerPackage;
+  if (units == null || units <= 0) return '—';
+  return context.l10n.t('inBoxValue', args: {'n': '$units'});
+}
+
 class PharmacyStockSubmitPayload {
   final Map<int, int> qtyByDrugId;
   final Map<int, Drug> drugsById;
@@ -475,9 +490,11 @@ class PharmacyStockQtyDialogState extends State<PharmacyStockQtyDialog> {
                   ),
                   pharmacyStockQtyLine(
                     context.l10n.t('expiryDate'),
-                    drug.expiryDate?.isNotEmpty == true
-                        ? drug.expiryDate!
-                        : '—',
+                    formatStockExpiryDate(drug.expiryDate),
+                  ),
+                  pharmacyStockQtyLine(
+                    context.l10n.t('inBox'),
+                    stockPackageValue(context, drug),
                   ),
                   pharmacyStockQtyLine(
                     context.l10n.t('serialNumber'),

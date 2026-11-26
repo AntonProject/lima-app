@@ -10,10 +10,15 @@ import 'package:lima/core/utils/swallowed.dart';
 class MaterialCacheService {
   final Dio _dio;
   final String? _authToken;
+  final Future<Directory> Function()? _cacheDirectoryProvider;
 
-  MaterialCacheService({required Dio dio, String? authToken})
-    : _dio = dio,
-      _authToken = authToken;
+  MaterialCacheService({
+    required Dio dio,
+    String? authToken,
+    Future<Directory> Function()? cacheDirectoryProvider,
+  }) : _dio = dio,
+       _authToken = authToken,
+       _cacheDirectoryProvider = cacheDirectoryProvider;
 
   /// Downloads all materials that don't yet have a cached local file.
   /// Safe to call multiple times — skips already-cached files.
@@ -126,6 +131,8 @@ class MaterialCacheService {
   }
 
   Future<Directory> _cacheDir() async {
+    final provided = _cacheDirectoryProvider;
+    if (provided != null) return provided();
     final base = await getApplicationSupportDirectory();
     final dir = Directory('${base.path}/materials');
     if (!await dir.exists()) await dir.create(recursive: true);
