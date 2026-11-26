@@ -353,13 +353,36 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
       orderTotal: state.total,
       lines: lines.lines,
     );
-    return preview;
+    return preview == null ? null : _keepListPrices(preview);
+  }
+
+  /// Same rule as the web: a price-list `sale_price` stays on the line and the
+  /// calculation only prices the lines without one.
+  PharmacyOrderPricingPreview _keepListPrices(
+    PharmacyOrderPricingPreview preview,
+  ) {
+    final listPriced = {
+      for (final drug in state.drugs.values)
+        if (drug.hasListPrice && drug.currentStockId != null)
+          drug.currentStockId!: drug.price,
+    };
+    return PharmacyOrderPricingPreview(
+      terms: preview.terms,
+      lines: List.unmodifiable(
+        preview.lines.map((line) {
+          final price = listPriced[line.incomeDetailingId];
+          return price == null ? line : line.copyWith(salePrice: price);
+        }),
+      ),
+    );
   }
 
   /// Puts calculated prices on selected lines the price list left unpriced.
   /// Only the latest request applies: markup depends on the order sum, so an
   /// older response describes quantities that no longer exist.
   Future<void> refreshCalculatedPrices({int? companyId}) async {
+    final selected = state.selectedIds.map((id) => state.drugs[id]);
+    if (selected.every((drug) => drug?.hasListPrice ?? true)) return;
     final generation = ++_priceRefreshGeneration;
     setActionLocked(true);
     try {
@@ -419,7 +442,7 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
             prepaymentPercent: config.prepaymentPercent,
             isWholesaler: config.buyerType == 1,
           );
-    var pricesAlreadyCalculated = false;
+    var pricesAlreadyCalculated = config.marginId != null;
     if (!context.isOffline) {
       if (pricingTerms == null) {
         try {
@@ -433,7 +456,7 @@ class PharmacyOrderViewModel extends StateNotifier<PharmacyOrderViewState> {
           );
           pricingTerms = pricingPreview?.terms;
           if (pricingPreview != null) {
-            orderLines = pricingPreview.lines;
+            orderLines = _keepListPrices(pricingPreview).lines;
             pricesAlreadyCalculated = true;
           }
         } catch (error) {
