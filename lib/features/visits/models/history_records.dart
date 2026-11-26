@@ -171,11 +171,11 @@ class HistoryVisitRecord {
           row['quantity'] ??
           row['qty'],
     );
-    // Some backend rows can contain total_sum=0 while line items contain
-    // valid sale_price/package. Prefer computed items total in that case.
+    // The agent web history computes the displayed total from sale_price ×
+    // package. Prefer the same line calculation when item rows are present.
     final orderTotal =
-        ((totalSum != null && totalSum > 0) ? totalSum : null) ??
         itemsTotal ??
+        ((totalSum != null && totalSum > 0) ? totalSum : null) ??
         price ??
         totalSum ??
         0;
@@ -253,11 +253,11 @@ class HistoryVisitRecord {
               'participants_fio',
             ]),
       participantsCount:
-          _toInt(
-            raw['participants_count'] ??
-                raw['participants'] ??
-                pharmCircle['number_of_participants'],
-          ) ??
+          _firstPositiveInt([
+            pharmCircle['number_of_participants'],
+            raw['participants_count'],
+            raw['participants'],
+          ]) ??
           0,
       discussedDrugsCount:
           _toInt(raw['discussed_drugs_count'] ?? raw['discussed_count']) ??
@@ -286,19 +286,7 @@ class HistoryVisitRecord {
             raw['margin_percent'] ??
             row['markup'],
       ),
-      orderStatus:
-          _pick(raw, const ['order_status', 'status_name']).trim() == '—'
-          ? (_pick(raw, const [
-                      'order_status_name',
-                      'visit_status_name',
-                    ]).trim() ==
-                    '—'
-                ? 'Новая заявка'
-                : _pick(raw, const [
-                    'order_status_name',
-                    'visit_status_name',
-                  ]).trim())
-          : _pick(raw, const ['order_status', 'status_name']).trim(),
+      orderStatus: _orderStatusLabel(raw),
       serialNumber: () {
         final direct = _pick(raw, const [
           'serial_number',
@@ -317,11 +305,27 @@ class HistoryVisitRecord {
     );
   }
 
+  static String _orderStatusLabel(Map<String, dynamic> raw) {
+    final orderLabel = _pick(raw, const ['order_status_name']).trim();
+    if (orderLabel != '—') return orderLabel;
+    final visitLabel = _pick(raw, const ['visit_status_name']).trim();
+    if (visitLabel != '—') return visitLabel;
+    final status = _pick(raw, const ['order_status']).trim();
+    if (status != '—' && int.tryParse(status) == null) return status;
+    final generalStatus = _pick(raw, const ['status_name']).trim();
+    return generalStatus == '—' ? 'Новая заявка' : generalStatus;
+  }
+
   static (String, String) _resolveType({
     required Map<String, dynamic> row,
     required Map<String, dynamic> raw,
     required String typeRaw,
   }) {
+    final visitFormat = _toInt(raw['visit_format']);
+    if (visitFormat == 1) return ('pharmacy', 'circle');
+    if (visitFormat == 2) return ('lpu', 'double');
+    if (visitFormat == 3) return ('lpu', 'group');
+
     // Use visit_format_name from API directly — most reliable signal.
     // Must be checked before any heuristics that look at order_status/total_sum,
     // because the server always includes those fields even for circle visits.
@@ -343,11 +347,9 @@ class HistoryVisitRecord {
     final hasOrderItems =
         raw['items'] is List && (raw['items'] as List).isNotEmpty;
     final hasOrderFields =
+        (_toInt(raw['order_status']) ?? 0) > 0 ||
         raw.containsKey('prepayment') ||
-        raw.containsKey('buyer_type') ||
-        raw.containsKey('order_status') ||
-        raw.containsKey('order_status_name') ||
-        raw.containsKey('total_sum');
+        raw.containsKey('buyer_type');
     final organizationTypeId = _toInt(
       row['organization_type_id'] ??
           row['org_type_id'] ??
@@ -390,11 +392,14 @@ class HistoryVisitRecord {
     if (typeRaw == 'order' || typeRaw == '1' || typeRaw == 'pharmacy') {
       return hasCirclePayload
           ? ('pharmacy', 'circle')
+          : organizationTypeId == 1 && (_toInt(raw['order_status']) ?? 0) <= 0
+          ? ('pharmacy', 'presentation')
           : (orderOrganizationType, 'order');
     }
     if (typeRaw == '2' || typeRaw == 'lpu' || typeRaw == 'presentation') {
       final doctors = _extractDoctorNames(raw);
       final isGroup =
+          visitFormat == 3 ||
           _toBool(raw['is_group']) == true ||
           _asLower(raw['visit_subtype']).contains('group') ||
           _asLower(raw['presentation_type']).contains('group') ||
@@ -631,11 +636,9 @@ class HistoryVisitRecord {
       final producerMap = producerValue is Map
           ? Map<String, dynamic>.from(producerValue)
           : const <String, dynamic>{};
-      final quantity =
+      final rawQuantity =
           _toInt(map['package'] ?? map['quantity'] ?? map['qty']) ?? 1;
-      final directTotal = _toDouble(
-        map['total_sum'] ?? map['sum'] ?? map['amount'],
-      );
+      final quantity = rawQuantity <= 0 ? 1 : rawQuantity;
       final salePrice = _toDouble(map['sale_price'] ?? map['price']) ?? 0;
       final directName = _pick(map, const ['drug_name', 'name', 'title']);
       final directManufacturer = _pick(map, const [
@@ -666,9 +669,17 @@ class HistoryVisitRecord {
             'expiry_date',
             'expiration_date',
           ]),
-          total: directTotal ?? salePrice * quantity,
+          total: salePrice * quantity,
           marginPercent: _toDouble(
             map['margin_percent'] ?? map['markup_percent'] ?? map['markup'],
+          ),
+          currentStockId: _toInt(
+            map['income_detailing_id'] ?? map['current_stock_id'],
+          ),
+          drugId: _toInt(map['drug_id'] ?? drugMap['drug_id']),
+          bindingDrugId: _toInt(map['binding_drug_id'] ?? drugMap['id']),
+          dictionaryDrugId: _toInt(
+            map['dictionary_drug_id'] ?? drugMap['drug_id'],
           ),
         ),
       );
@@ -690,16 +701,10 @@ class HistoryVisitRecord {
       for (final item in c) {
         if (item is! Map) continue;
         final m = Map<String, dynamic>.from(item);
-        final direct = _toDouble(m['total'] ?? m['sum'] ?? m['amount']);
-        if (direct != null) {
-          sum += direct;
-          hasAny = true;
-          continue;
-        }
-        final price = _toDouble(
-          m['price'] ?? m['sale_price'] ?? m['base_price'],
-        );
-        final qty = _toDouble(m['package'] ?? m['quantity'] ?? m['qty']) ?? 1;
+        final price = _toDouble(m['sale_price'] ?? m['price']);
+        final rawQty =
+            _toDouble(m['package'] ?? m['quantity'] ?? m['qty']) ?? 1;
+        final qty = rawQty <= 0 ? 1 : rawQty;
         if (price != null) {
           sum += price * qty;
           hasAny = true;
@@ -822,6 +827,14 @@ class HistoryVisitRecord {
     return int.tryParse('$value');
   }
 
+  static int? _firstPositiveInt(Iterable<dynamic> values) {
+    for (final value in values) {
+      final parsed = _toInt(value);
+      if (parsed != null && parsed > 0) return parsed;
+    }
+    return null;
+  }
+
   static double? _toDouble(dynamic value) {
     if (value == null) return null;
     if (value is double) return value;
@@ -846,6 +859,21 @@ class HistoryVisitRecord {
     if (isSynced == false) return 'pending';
     return 'synced';
   }
+}
+
+bool matchesHistoryVisitTypeFilter(
+  HistoryVisitRecord visit,
+  int filterIndex, {
+  bool includeStockWithPharmacyHistory = false,
+}) {
+  return switch (filterIndex) {
+    1 => visit.type == 'lpu',
+    2 =>
+      visit.type == 'pharmacy' ||
+          (includeStockWithPharmacyHistory && visit.type == 'stock'),
+    3 => visit.type == 'stock',
+    _ => true,
+  };
 }
 
 class HistoryPresentationRecord {
@@ -928,6 +956,10 @@ class HistoryOrderItemRecord {
   final String expiryDate;
   final double total;
   final double? marginPercent;
+  final int? currentStockId;
+  final int? drugId;
+  final int? bindingDrugId;
+  final int? dictionaryDrugId;
 
   const HistoryOrderItemRecord({
     required this.name,
@@ -937,6 +969,10 @@ class HistoryOrderItemRecord {
     this.expiryDate = '—',
     required this.total,
     this.marginPercent,
+    this.currentStockId,
+    this.drugId,
+    this.bindingDrugId,
+    this.dictionaryDrugId,
   });
 }
 

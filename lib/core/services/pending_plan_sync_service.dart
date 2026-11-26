@@ -49,7 +49,6 @@ class PendingPlanSyncService {
     if (pendingId == null ||
         localPlanId == null ||
         orgId == null ||
-        visitFormatId == null ||
         startDateRaw == null) {
       if (pendingId != null) {
         await _db.recordPendingPlanFailure(
@@ -68,7 +67,9 @@ class PendingPlanSyncService {
       final response = await _remoteApi.pushPlannedVisit(
         organizationId: orgId,
         doctorIds: doctorIds,
-        visitFormatId: visitFormatId,
+        visitFormatId: visitFormatId == null || visitFormatId <= 0
+            ? null
+            : visitFormatId,
         startDate: DateTime.parse(startDateRaw),
         endDate: endDateRaw != null ? DateTime.tryParse(endDateRaw) : null,
         comment: row['comment'] as String?,
@@ -80,7 +81,12 @@ class PendingPlanSyncService {
             ? Map<String, dynamic>.from(data)
             : <String, dynamic>{};
         rawJson.putIfAbsent('doctor_ids', () => doctorIds);
-        rawJson.putIfAbsent('visit_format_id', () => visitFormatId);
+        rawJson.putIfAbsent(
+          'visit_format_id',
+          () => visitFormatId == null || visitFormatId <= 0
+              ? null
+              : visitFormatId,
+        );
         await _db.setPlannedVisitRemoteId(
           localId: localPlanId,
           remoteId: remoteId,

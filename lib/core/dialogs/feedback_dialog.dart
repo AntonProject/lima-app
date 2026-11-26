@@ -10,7 +10,8 @@ import 'package:lima/core/i18n/app_i18n.dart';
 import 'package:lima/core/network/remote_api_service.dart';
 import 'package:lima/core/theme/app_theme.dart';
 import 'package:lima/core/widgets/app_widgets.dart';
-import 'package:lima/core/utils/swallowed.dart';
+import 'package:lima/core/utils/feedback_delivery_policy.dart';
+import 'package:lima/core/utils/feedback_photo_persistence.dart';
 import 'package:path_provider/path_provider.dart';
 
 void showFeedbackDialog(BuildContext context) {
@@ -37,26 +38,12 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
   }
 
   Future<void> _enqueueOffline(String message, List<String> photoPaths) async {
-    // Copy photos to persistent dir so they survive until upload
     final dir = await getApplicationSupportDirectory();
     final feedbackDir = Directory('${dir.path}/pending_feedback');
-    if (!feedbackDir.existsSync()) feedbackDir.createSync(recursive: true);
-
-    final persistedPaths = <String>[];
-    for (final p in photoPaths) {
-      try {
-        final src = File(p);
-        if (!src.existsSync()) continue;
-        final ext = p.split('.').last;
-        final dst = File(
-          '${feedbackDir.path}/${DateTime.now().microsecondsSinceEpoch}.$ext',
-        );
-        await src.copy(dst.path);
-        persistedPaths.add(dst.path);
-      } catch (error) {
-        logSwallowed(error, 'FeedbackDialog.copyPhoto');
-      }
-    }
+    final persistedPaths = await persistFeedbackPhotos(
+      photoPaths,
+      destination: feedbackDir,
+    );
 
     final db = ref.read(localDatabaseProvider);
     await db.enqueueFeedback(message, persistedPaths);
@@ -312,15 +299,9 @@ class _FeedbackDialogState extends ConsumerState<_FeedbackDialog> {
                                   SnackBar(content: Text(tSent)),
                                 );
                               } on DioException catch (e) {
-                                final isOffline =
-                                    e.response == null ||
-                                    e.type ==
-                                        DioExceptionType.connectionError ||
-                                    e.type ==
-                                        DioExceptionType.connectionTimeout ||
-                                    e.type == DioExceptionType.receiveTimeout ||
-                                    e.type == DioExceptionType.sendTimeout;
-                                if (isOffline) {
+                                if (shouldQueueFeedbackFailure(
+                                  statusCode: e.response?.statusCode,
+                                )) {
                                   await _enqueueOffline(message, photoPaths);
                                   if (!mounted) return;
                                   nav.pop();

@@ -54,6 +54,10 @@ class CartRepositoryImpl implements CartRepository {
 
   @override
   Future<void> clearServerCart(int cartId) => _api.clearServerCart(cartId);
+
+  @override
+  Future<void> deleteServerCartItem(int cartItemId) =>
+      _api.deleteServerCartItem(cartItemId);
 }
 
 final cartRepositoryProvider = Provider<CartRepositoryImpl>((ref) {

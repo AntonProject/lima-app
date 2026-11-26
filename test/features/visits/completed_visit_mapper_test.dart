@@ -31,6 +31,9 @@ void main() {
             LpuPresentationRecord(
               drugId: 77,
               statusId: 4,
+              ball: 3,
+              comment: 'Рекомендует',
+              documentIds: [9, 2],
               drugName: 'Drug',
               manufacturer: 'Factory',
               status: 'familiar_prescribes',
@@ -47,6 +50,36 @@ void main() {
     expect(raw['visit_format_id'], 3);
     expect(raw['presentations'], raw['talked_about_drugs']);
     expect(raw['presentations'][0]['status_id'], 4);
+    expect(raw['presentations'][0]['ball'], 3);
+    expect(raw['presentations'][0]['comment'], 'Рекомендует');
+    expect(raw['presentations'][0]['document_ids'], [9, 2]);
+  });
+
+  test('maps the web default status for comment-only presentations', () {
+    final raw = CompletedVisitMapper.toMap(
+      _draft(
+        const LpuCompletedVisitPayload(
+          doctorIds: [12],
+          doctorName: 'Doctor',
+          groupVisit: false,
+          presentations: [
+            LpuPresentationRecord(
+              drugId: 77,
+              statusId: null,
+              drugName: 'Drug',
+              manufacturer: 'Factory',
+              status: 'other',
+              comment: 'Другой комментарий',
+            ),
+          ],
+        ),
+      ),
+      comment: 'comment',
+      timestamp: DateTime.utc(2026, 7, 16, 10),
+    );
+
+    expect(raw['presentations'][0]['status_id'], 6);
+    expect(raw['presentations'][0]['comment'], 'Другой комментарий');
   });
 
   test('maps circle materials with stable document ordering', () {

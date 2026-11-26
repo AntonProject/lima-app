@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lima/core/db/local_database.dart';
 import 'package:lima/core/models/models.dart';
+import 'package:lima/core/models/client_contract.dart';
+import 'package:lima/core/models/order_term_option.dart';
 import 'package:lima/core/network/remote_api_service.dart';
 import 'package:lima/core/providers/app_collections_provider.dart';
 import 'package:lima/core/services/pending_plan_sync_service.dart';
@@ -17,6 +19,7 @@ import 'package:lima/features/visits/domain/entities/pharmacy_order.dart';
 import 'package:lima/features/visits/domain/repositories/pharmacy_order_draft_repository.dart';
 import 'package:lima/features/visits/domain/repositories/pharmacy_order_repository.dart';
 import 'package:lima/features/visits/domain/use_cases/submit_pharmacy_order.dart';
+import 'package:lima/features/visits/domain/use_cases/build_pharmacy_order_lines.dart';
 import 'package:lima/features/visits/presentation/view_models/pharmacy_order_view_model.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -24,12 +27,61 @@ class _Catalogue implements DrugCatalogueRepository {
   final List<Drug> rows;
   _Catalogue(this.rows);
   @override
-  Future<List<Drug>> getOrderDrugs() async => rows;
+  Future<List<Drug>> getOrderDrugs({
+    int? organizationId,
+    bool offline = false,
+  }) async => rows;
 }
 
 class _Orders implements PharmacyOrderRepository {
   PharmacyOrderLines? sent;
   bool? alreadyCalculated;
+  int calculationCalls = 0;
+  @override
+  Future<PharmacyOrderPricingPreview?> calculatePricing({
+    required int prepaymentPercent,
+    required bool isWholesaler,
+    required List<PharmacyOrderLine> lines,
+    int? companyId,
+    int paymentVariantId = 1,
+    int? contractId,
+    double? orderTotal,
+  }) async {
+    calculationCalls++;
+    return null;
+  }
+
+  @override
+  Future<bool?> getPrepaymentFeatureFlag() async => true;
+
+  @override
+  Future<List<ClientContract>> getClientContracts(int clientInn) async =>
+      const [];
+
+  @override
+  Future<bool> supportsWholesaleOrders({int? companyId}) async => false;
+
+  @override
+  Future<PharmacyOrderPricingTerms?> resolvePricingTerms({
+    required int prepaymentPercent,
+    required bool isWholesaler,
+    required double orderTotal,
+    int paymentVariantId = 1,
+    int? companyId,
+    int? contractId,
+  }) async => PharmacyOrderPricingTerms(
+    companyId: companyId,
+    paymentVariantId: paymentVariantId,
+    marginId: 22,
+    marginPercent: 20,
+    contractId: contractId,
+    prepaymentPercent: prepaymentPercent,
+    isWholesaler: isWholesaler,
+  );
+
+  @override
+  Future<List<OrderTermOption>> getOrderTermOptions({int? companyId}) async =>
+      const [];
   @override
   Future<PharmacyOrderLocation> resolveLocation({
     required bool isOffline,
@@ -40,6 +92,7 @@ class _Orders implements PharmacyOrderRepository {
     required int orderUserId,
     required int organizationId,
     int? plannedVisitId,
+    int? sourceVisitId,
     required PharmacyOrderPricingTerms pricingTerms,
     required bool isWholesaler,
     required String orderComment,
@@ -72,6 +125,7 @@ class _Drafts implements PharmacyOrderDraftRepository {
   @override
   Future<void> markSubmitted({
     required int localVisitId,
+    int? plannedVisitId,
     required PharmacyOrderSubmission submission,
     required PharmacyOrderPricingTerms pricingTerms,
     required int prepaymentPercent,
@@ -85,6 +139,9 @@ class _Drafts implements PharmacyOrderDraftRepository {
 class _Remote implements RemoteApiService {
   final List<String> workdayCalls = [];
   int? planFailureStatus;
+  int plannedVisitCalls = 0;
+  List<int>? plannedDoctorIds;
+  int? plannedVisitFormatId;
   @override
   Future<void> startWorkday({
     required int dayTypeId,
@@ -98,11 +155,14 @@ class _Remote implements RemoteApiService {
   Future<Map<String, dynamic>> pushPlannedVisit({
     required int organizationId,
     required List<int> doctorIds,
-    required int visitFormatId,
+    required int? visitFormatId,
     required DateTime startDate,
     DateTime? endDate,
     String? comment,
   }) async {
+    plannedVisitCalls++;
+    plannedDoctorIds = doctorIds;
+    plannedVisitFormatId = visitFormatId;
     if (planFailureStatus != null) {
       throw RemotePushException(
         message: 'auth or rate limit failure',
@@ -122,7 +182,7 @@ Drug _drug({
   int id = 5,
   double price = 100,
   int? bindingId = 5,
-  int stockId = 90,
+  int? stockId = 90,
 }) => Drug(
   id: id,
   name: 'Drug $id',
@@ -196,7 +256,8 @@ void main() {
           comment: '',
         ),
       );
-      expect(orders.alreadyCalculated, isTrue);
+      expect(orders.calculationCalls, 1);
+      expect(orders.alreadyCalculated, isFalse);
       expect(orders.sent!.single.salePrice, 130);
     },
   );
@@ -259,23 +320,26 @@ void main() {
     },
   );
 
-  test('R04 invalid selected line prevents partial order submission', () async {
-    final drafts = _Drafts();
-    final vm = PharmacyOrderViewModel(
-      _Catalogue([]),
-      SubmitPharmacyOrder(_Orders()),
-      drafts,
-      _config(
-        initial: {5: _drug(), 6: _drug(id: 6, bindingId: null)},
-        quantities: const {5: 10, 6: 20},
-      ),
-      autoLoad: false,
-    );
-    addTearDown(vm.dispose);
-    final result = await vm.submitOrder(_offline);
-    expect(result.status, PharmacyOrderSubmissionStatus.invalidLines);
-    expect(drafts.saved, isNull);
-  });
+  test(
+    'R04 selected line without a stock row prevents partial order submission',
+    () async {
+      final drafts = _Drafts();
+      final vm = PharmacyOrderViewModel(
+        _Catalogue([]),
+        SubmitPharmacyOrder(_Orders()),
+        drafts,
+        _config(
+          initial: {5: _drug(), 6: _drug(id: 6, stockId: null)},
+          quantities: const {5: 10, 6: 20},
+        ),
+        autoLoad: false,
+      );
+      addTearDown(vm.dispose);
+      final result = await vm.submitOrder(_offline);
+      expect(result.status, PharmacyOrderSubmissionStatus.invalidLines);
+      expect(drafts.saved, isNull);
+    },
+  );
 
   test(
     'R05 workday retry delay blocks the later end event and visit mutations',
@@ -348,6 +412,29 @@ void main() {
     expect(row['http_status'], 400);
     expect(row['last_error'], isNotNull);
     expect(await db.getPendingPlans(readyOnly: true), isEmpty);
+  });
+
+  test('R06-null syncs a plan without doctors or visit format', () async {
+    await db.enqueuePendingPlan(
+      localPlanId: 1,
+      orgId: 8,
+      orgType: 'lpu',
+      doctorIds: const [],
+      visitFormatId: null,
+      visitDate: DateTime(2026, 9, 17),
+    );
+    final remote = _Remote();
+
+    await PendingPlanSyncService(
+      db: db,
+      remoteApi: remote,
+      isOffline: () => false,
+    ).sync();
+
+    expect(remote.plannedVisitCalls, 1);
+    expect(remote.plannedDoctorIds, isEmpty);
+    expect(remote.plannedVisitFormatId, isNull);
+    expect(await db.getPendingPlans(), isEmpty);
   });
 
   test(

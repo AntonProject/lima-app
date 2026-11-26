@@ -30,6 +30,7 @@ class SpecificationDocumentSource {
     required SpecificationFormat format,
     int? contractId,
   }) => _api.buildVisitSpecification({
+    'visit_type': 1,
     'organization_id': organizationId,
     'margin_id': marginId,
     'payment_variant_id': paymentVariantId,

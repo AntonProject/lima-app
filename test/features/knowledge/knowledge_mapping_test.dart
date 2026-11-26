@@ -31,6 +31,7 @@ void main() {
   test('maps server cart terms without losing 0% or buyer type', () {
     final item = CartServerItem.fromMap({
       'drug_id': 109,
+      'cart_item_id': 907,
       'name': 'Drug',
       'manufacturer': 'Company',
       'price': 64400,
@@ -38,13 +39,37 @@ void main() {
       'cart_id': 42,
       'prepayment_percent': 0,
       'buyer_type': 1,
+      'contract_id': 18,
+      'margin_id': 7,
+      'payment_variant_id': 3,
+      'margin_percent': 20,
       'current_stock_id': 2194,
     });
 
     expect(item.cartId, 42);
+    expect(item.cartItemId, 907);
     expect(item.prepaymentPercent, 0);
     expect(item.buyerType, 1);
+    expect(item.contractId, 18);
+    expect(item.marginId, 7);
+    expect(item.paymentVariantId, 3);
+    expect(item.marginPercent, 20);
     expect(item.currentStockId, 2194);
     expect(item.quantity, 2);
+    expect(item.toMap()['cart_item_id'], 907);
+    expect(item.toMap()['payment_variant_id'], 3);
+  });
+
+  test('maps cart item id from the server row id', () {
+    final item = CartServerItem.fromMap({
+      'id': 908,
+      'drug_id': 109,
+      'name': 'Drug',
+      'manufacturer': 'Company',
+      'price': 64400,
+      'quantity': 1,
+    });
+
+    expect(item.cartItemId, 908);
   });
 }

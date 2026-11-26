@@ -52,17 +52,31 @@ class RemotePushException implements Exception {
   }
 
   bool get isValidationFailure {
-    final data = response['data'];
-    if (data is Map) {
-      final tag = data['tag']?.toString().trim().toUpperCase();
-      if (tag == 'VALIDATION_ERROR') return true;
-    }
+    if (_responseExplicitlyRejects(response)) return true;
     final status = statusCode;
     return status == 400 || status == 404 || status == 422;
   }
 
   @override
   String toString() => displayMessage;
+}
+
+bool _responseExplicitlyRejects(dynamic value) {
+  if (value is! Map) return false;
+  for (final key in const ['ok', 'success', 'accepted', 'is_success']) {
+    final status = value[key];
+    if (status == false || status == 0) return true;
+    if (status is String &&
+        (status.trim().toLowerCase() == 'false' || status.trim() == '0')) {
+      return true;
+    }
+  }
+  final tag = value['tag']?.toString().trim().toUpperCase();
+  if (tag == 'VALIDATION_ERROR') return true;
+  for (final key in const ['data', 'result', 'response']) {
+    if (_responseExplicitlyRejects(value[key])) return true;
+  }
+  return false;
 }
 
 bool isPermanentVisitPushFailure(Object error) {
@@ -209,6 +223,7 @@ class RemoteApiService {
         'remains_stock': d.remainsStock ?? d.stock ?? 0,
         'current_stock_id': d.currentStockId,
         'binding_drug_id': d.bindingDrugId,
+        'dictionary_drug_id': d.dictionaryDrugId,
         'image_url': d.imageUrl,
         'documents_count': docsResult.counts[d.id] ?? 0,
         'updated_at': now,
@@ -553,8 +568,19 @@ class RemoteApiService {
       return _postVisitAddDebug(visitPayload);
     }
 
-    // For LPU visits backend expects at least one doctor id.
-    if (visit.visitType == 'lpu' && visit.doctorId == null) {
+    final extraPayload = _extractVisitPayloadFromRawJson(visit.rawJson);
+    final doctorIds = extraPayload['doctor_ids'] is List
+        ? (extraPayload['doctor_ids'] as List)
+              .map(_toInt)
+              .whereType<int>()
+              .toList(growable: false)
+        : const <int>[];
+
+    // Group/double LPU visits store all selected doctors in raw_json. Allow
+    // those arrays even when the legacy single-doctor column is empty.
+    if (visit.visitType == 'lpu' &&
+        visit.doctorId == null &&
+        doctorIds.isEmpty) {
       throw const FormatException(
         'LPU visit requires doctor_id for remote sync',
       );
@@ -563,7 +589,9 @@ class RemoteApiService {
     final body = <String, dynamic>{
       if (visit.remoteId != null) 'visit_id': visit.remoteId,
       'organization_id': visit.orgId,
-      'doctor_ids': visit.doctorId == null ? <int>[] : <int>[visit.doctorId!],
+      'doctor_ids': doctorIds.isNotEmpty
+          ? doctorIds
+          : (visit.doctorId == null ? <int>[] : <int>[visit.doctorId!]),
       'visit_type': _toVisitTypeCode(visit.visitType),
       'complete': visit.status == 'completed',
       'comment': visit.notes,
@@ -571,7 +599,6 @@ class RemoteApiService {
       'end_date': visit.updatedAt.toIso8601String(),
       'is_planned': false,
     };
-    final extraPayload = _extractVisitPayloadFromRawJson(visit.rawJson);
     if (extraPayload.isNotEmpty) {
       body.addAll(extraPayload);
     }
@@ -587,6 +614,17 @@ class RemoteApiService {
     for (final path in paths) {
       try {
         final response = await _api.dio.post(path, data: body);
+        if (_responseExplicitlyRejects(response.data)) {
+          throw RemotePushException(
+            message: 'Visit push was rejected by the server',
+            request: body,
+            response: {
+              'path': path,
+              'status': response.statusCode,
+              'data': response.data,
+            },
+          );
+        }
         return {
           'ok': true,
           'path': path,
@@ -595,6 +633,7 @@ class RemoteApiService {
           'response': response.data,
         };
       } catch (e) {
+        if (e is RemotePushException) rethrow;
         lastError = e;
         if (e is DioException) {
           lastResponse = {
@@ -625,7 +664,7 @@ class RemoteApiService {
   Future<Map<String, dynamic>> pushPlannedVisit({
     required int organizationId,
     required List<int> doctorIds,
-    required int visitFormatId,
+    required int? visitFormatId,
     required DateTime startDate,
     DateTime? endDate,
     String? comment,
@@ -1058,7 +1097,8 @@ class RemoteApiService {
           .map(
             (drug) => <String, dynamic>{
               'income_detail_id': _toInt(drug['income_detailing_id']),
-              'drug_id': _toInt(drug['drug_id']),
+              'drug_id':
+                  _toInt(drug['pricing_drug_id']) ?? _toInt(drug['drug_id']),
               'package': _toInt(drug['package']) ?? 0,
             },
           )
@@ -1177,6 +1217,7 @@ class RemoteApiService {
     final isWholesaler = _toBool(raw['is_wholesaler']) ?? false;
     var paymentVariantId = _toInt(raw['payment_variant_id']) ?? 1;
     var marginId = _toInt(raw['margin_id']);
+    final contractId = _toInt(raw['contract_id']);
     final prepayment = _toInt(raw['prepayment_percent'] ?? raw['prepayment']);
     var companyId = _toInt(raw['company_id']);
     companyId ??= await _getCurrentCompanyIdSafe();
@@ -1194,6 +1235,7 @@ class RemoteApiService {
           orderTotal: orderTotal,
           paymentVariantId: paymentVariantId,
           companyId: companyId,
+          contractId: contractId,
         );
         if (terms != null) {
           paymentVariantId =
@@ -1212,6 +1254,7 @@ class RemoteApiService {
       marginId: marginId,
       paymentVariantId: paymentVariantId,
       isWholesaler: isWholesaler,
+      contractId: contractId,
     );
 
     return {
@@ -1222,7 +1265,7 @@ class RemoteApiService {
       'latitude': _toDouble(raw['latitude']) ?? 0,
       'longitude': _toDouble(raw['longitude']) ?? 0,
       'margin_id': marginId,
-      'contract_id': _toInt(raw['contract_id']),
+      'contract_id': contractId,
       'is_wholesaler': isWholesaler,
       'payment_variant_id': paymentVariantId,
       'comment': _toString(raw['order_comment'] ?? raw['comment']) ?? '',
@@ -1330,6 +1373,10 @@ class RemoteApiService {
         'visit_detailing_id': _toInt(m['visit_detailing_id']),
       'income_detailing_id': incomeDetailingId,
       'drug_id': drugId,
+      if (_toInt(m['pricing_drug_id'] ?? m['dictionary_drug_id']) != null)
+        'pricing_drug_id': _toInt(
+          m['pricing_drug_id'] ?? m['dictionary_drug_id'],
+        ),
       if (_toString(m['drug_one_c_guid']) != null)
         'drug_one_c_guid': _toString(m['drug_one_c_guid']),
       'package': qty,
@@ -2281,6 +2328,38 @@ class RemoteApiService {
     if (lastError != null) throw lastError;
   }
 
+  Future<void> rateOrderVisit({
+    required int visitId,
+    required int efficiencyOfWork,
+    required int operatorPoliteness,
+    required int deliverySpeed,
+    required String comment,
+  }) async {
+    await _api.dio.post(
+      '/Visits/rating',
+      data: {
+        'visit_id': visitId,
+        'efficiency_of_work': efficiencyOfWork,
+        'operator_politeness': operatorPoliteness,
+        'delivery_speed': deliverySpeed,
+        'comment': comment,
+      },
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getOrderStatusTracker(int visitId) async {
+    final response = await _api.dio.get('/orders/$visitId/status-tracker');
+    final body = response.data;
+    final rows = body is Map
+        ? (body['result'] ?? body['data'] ?? body['items'])
+        : body;
+    if (rows is! List) return const [];
+    return rows
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList(growable: false);
+  }
+
   Future<List<Map<String, dynamic>>> getVisitedDoctorsByOrganization(
     int organizationId,
   ) async {
@@ -2310,7 +2389,7 @@ class RemoteApiService {
     onBatch,
   }) async {
     try {
-      return _getDoctorsSyncBatchedFromPaths(
+      return await _getDoctorsSyncBatchedFromPaths(
         const [
           '/dict/doctors/sync',
           '/dict/Doctors/sync',
@@ -2937,7 +3016,10 @@ class RemoteApiService {
     return buf.toString();
   }
 
-  Future<List<Drug>> getStockPriceListDrugs() async {
+  Future<List<Drug>> getStockPriceListDrugs({
+    int? organizationId,
+    String? query,
+  }) async {
     // The order catalogue is rebuilt from this response, so a server-side page
     // limit would quietly drop drugs from бронь — ask for the full list.
     final rows = await _getListAnyWithQuery(
@@ -2947,7 +3029,12 @@ class RemoteApiService {
         '/api/stock/price-list',
         '/api/Stock/price-list',
       ],
-      queryParameters: {'_no_limit': true},
+      queryParameters: {
+        '_no_limit': true,
+        'org_id': ?organizationId,
+        if (query?.trim() case final search? when search.isNotEmpty)
+          'q': search,
+      },
     );
 
     if (rows.isNotEmpty && kDebugMode) {
@@ -2956,7 +3043,6 @@ class RemoteApiService {
       );
       debugPrint('[PriceList] first row: ${rows.first}');
     }
-    final seen = <int>{};
     final result = <Drug>[];
     for (final raw in rows) {
       if (raw is! Map) continue;
@@ -2968,19 +3054,23 @@ class RemoteApiService {
           ? Map<String, dynamic>.from(m['producer'] as Map)
           : const <String, dynamic>{};
 
-      // drug.id is the binding ID — used by Documents API
-      // drug.drug_id is the dict drug ID
-      final id = _toInt(drugMap['id']);
+      // Keep binding, dictionary-drug, and stock-row identifiers distinct.
+      // Documents use the binding ID; order lines use the dictionary ID.
+      final bindingId = _toInt(drugMap['id']);
+      final dictionaryId = _toInt(drugMap['drug_id']) ?? bindingId;
+      final id = bindingId;
       final name = _toString(drugMap['name']) ?? _toString(m['name']);
       if (id == null || name == null || name.isEmpty) continue;
-      if (seen.contains(id)) continue;
-      seen.add(id);
 
       // sale_price can be 0 (not null) — fall back to base_price
       final salePrice = _toDouble(m['sale_price']);
       final price = (salePrice != null && salePrice > 0)
           ? salePrice
           : (_toDouble(m['base_price']) ?? _toDouble(drugMap['price']) ?? 0);
+      final remainsAmount = _toInt(m['remains_amount']);
+      final availableAmount = remainsAmount != null && remainsAmount != 0
+          ? remainsAmount
+          : (_toInt(m['actual_balance']) ?? 0);
 
       result.add(
         Drug(
@@ -2995,22 +3085,17 @@ class RemoteApiService {
           ),
           expiryDate: _toString(m['expire_date'] ?? m['expiry_date']),
           price: price,
-          // "На основном складе" (balance_on_main_storage) and "Остаток"
-          // (remains_amount/actual_balance) are distinct counters on the web
-          // — e.g. balance_on_main_storage=0, remains_amount=546 is normal
-          // for stock sitting outside the main warehouse. Don't fall back
-          // one into the other or both fields collapse to the same number.
+          // Main warehouse balance is separate. For available stock the web
+          // uses remains_amount || actual_balance || 0, so numeric zero falls
+          // through to actual_balance.
           mainStock: _toInt(m['balance_on_main_storage'] ?? m['main_stock']),
-          stock: _toInt(
-            m['remains_amount'] ?? m['actual_balance'] ?? m['stock'],
-          ),
-          remainsStock: _toInt(
-            m['remains_amount'] ?? m['actual_balance'] ?? m['stock'],
-          ),
+          stock: availableAmount,
+          remainsStock: availableAmount,
           documentsCount: 0,
           // income_detailing_id is needed when creating a Бронь order.
           currentStockId: _toInt(m['income_detailing_id']),
           bindingDrugId: _toInt(drugMap['id']),
+          dictionaryDrugId: dictionaryId,
           imageUrl: _drugImageUrl(drugMap),
           unitsPerPackage: _toInt(
             drugMap['units_per_package'] ?? m['units_per_package'],
@@ -3085,59 +3170,64 @@ class RemoteApiService {
     int page = 1;
     bool hasMore = true;
     while (hasMore) {
-      try {
-        final response = await _api.dio.get(
-          '/api/Documents',
-          queryParameters: {
-            'page': page,
-            'page_size': 50,
-            'company_id': ?companyId,
-          },
-        );
-        final data = response.data;
-        if (data is! Map) break;
-        final resultList = data['result'];
-        if (resultList is! List || resultList.isEmpty) break;
-        for (final item in resultList) {
-          if (item is! Map) continue;
-          final drugMap = item['drug'] is Map ? item['drug'] as Map : null;
-          if (drugMap == null) continue;
-          final drugId = _toInt(drugMap['id']);
-          if (drugId == null) continue;
-          final drugName = _toString(drugMap['name']);
-          if (drugName != null && drugName.isNotEmpty) {
-            drugNames[drugId] = drugName;
-          }
-          final docs = item['documents'];
-          if (docs is! List) continue;
-          counts[drugId] = (counts[drugId] ?? 0) + docs.length;
-          for (final doc in docs) {
-            if (doc is! Map) continue;
-            final fileUid = _toString(doc['file_uid']);
-            final fileUrl = _toString(doc['file_url'] ?? doc['url']);
-            materials.add({
-              'drug_id': drugId,
-              'title': _toString(doc['title'] ?? doc['file_name']) ?? '',
-              // The documented download contract is file_uid ->
-              // /files/download/{file_uid}. Keep file_url only as a fallback
-              // for older API rows that do not expose the UID.
-              'local_path': fileUid == null
-                  ? fileUrl
-                  : '/files/download/${Uri.encodeComponent(fileUid)}',
-              'file_type': _toString(doc['document_type_name']),
-              'description': _toString(doc['description']),
-              'uploaded_at': _toString(doc['date_of_creation']),
-              'is_mandatory': (_toBool(doc['must_see']) == true) ? 1 : 0,
-              'raw_json': jsonEncode(doc),
-            });
-          }
-        }
-        final pageInfo = data['page'];
-        hasMore = pageInfo is Map && (pageInfo['has_next_page'] == true);
-        page++;
-      } catch (_) {
-        break;
+      final response = await _api.dio.get(
+        '/api/Documents',
+        queryParameters: {
+          'page': page,
+          'page_size': 50,
+          'company_id': ?companyId,
+        },
+      );
+      final data = response.data;
+      if (data is! Map || data['result'] is! List) {
+        throw FormatException('Invalid documents response on page $page');
       }
+      final resultList = data['result'] as List;
+      for (final item in resultList) {
+        if (item is! Map) continue;
+        final drugMap = item['drug'] is Map ? item['drug'] as Map : null;
+        if (drugMap == null) continue;
+        final drugId = _toInt(drugMap['id']);
+        if (drugId == null) continue;
+        final drugName = _toString(drugMap['name']);
+        if (drugName != null && drugName.isNotEmpty) {
+          drugNames[drugId] = drugName;
+        }
+        final docs = item['documents'];
+        if (docs is! List) continue;
+        counts[drugId] = (counts[drugId] ?? 0) + docs.length;
+        for (final doc in docs) {
+          if (doc is! Map) continue;
+          final fileUid = _toString(doc['file_uid']);
+          final fileUrl = _toString(doc['file_url'] ?? doc['url']);
+          materials.add({
+            'drug_id': drugId,
+            'title': _toString(doc['title'] ?? doc['file_name']) ?? '',
+            // The documented download contract is file_uid ->
+            // /files/download/{file_uid}. Keep file_url only as a fallback
+            // for older API rows that do not expose the UID.
+            'local_path': fileUid == null
+                ? fileUrl
+                : '/files/download/${Uri.encodeComponent(fileUid)}',
+            'file_type': _toString(doc['document_type_name']),
+            'description': _toString(doc['description']),
+            'uploaded_at': _toString(doc['date_of_creation']),
+            'is_mandatory': (_toBool(doc['must_see']) == true) ? 1 : 0,
+            'raw_json': jsonEncode(doc),
+          });
+        }
+      }
+      final pageInfo = data['page'];
+      if (pageInfo is! Map || pageInfo['has_next_page'] is! bool) {
+        throw FormatException('Invalid documents pagination on page $page');
+      }
+      hasMore = pageInfo['has_next_page'] as bool;
+      if (hasMore && resultList.isEmpty) {
+        throw FormatException(
+          'Empty documents page $page before the last page',
+        );
+      }
+      page++;
     }
     return (materials: materials, counts: counts, drugNames: drugNames);
   }
@@ -3179,6 +3269,7 @@ class RemoteApiService {
         final drugId = _toInt(binding['binding_id']) ?? _toInt(binding['id']);
         if (drugId == null) continue;
         result.add({
+          'cart_item_id': _toInt(it['id']),
           'drug_id': drugId,
           'name': _toString(drug['name']) ?? '',
           'manufacturer': _toString(producer['name']) ?? '',
@@ -3199,6 +3290,10 @@ class RemoteApiService {
           'buyer_type':
               _toInt(c['buyer_type']) ??
               (isWholesaler == null ? null : (isWholesaler ? 1 : 0)),
+          'margin_id': _toInt(c['margin_id']),
+          'payment_variant_id': _toInt(c['payment_variant_id']),
+          'margin_percent': _toInt(c['margin_percent']),
+          'contract_id': _toInt(c['contract_id']),
           // current_stock_id = income_detailing_id — needed for Бронь order creation.
           'current_stock_id': _toInt(stock['current_stock_id']),
           // The Visits API expects the binding id as drugs[].drug_id.
@@ -3226,6 +3321,10 @@ class RemoteApiService {
       // Try without trailing id as fallback.
       await _api.dio.delete('/api/Cart');
     }
+  }
+
+  Future<void> deleteServerCartItem(int cartItemId) async {
+    await _api.dio.delete('/api/cart/items/$cartItemId');
   }
 
   Future<List<Map<String, dynamic>>> getVisitHistoryOrders() async {
@@ -3330,7 +3429,9 @@ class RemoteApiService {
     for (final path in photoPaths) {
       if (path.isEmpty) continue;
       final f = File(path);
-      if (!await f.exists()) continue;
+      if (!await f.exists()) {
+        throw FileSystemException('Feedback photo is missing', path);
+      }
       files.add(await MultipartFile.fromFile(path));
     }
 

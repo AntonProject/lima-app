@@ -9,7 +9,10 @@ sealed class CompletedVisitPayload {
 
 class LpuPresentationRecord {
   final int? drugId;
-  final int statusId;
+  final int? statusId;
+  final int? ball;
+  final String comment;
+  final List<int> documentIds;
   final String drugName;
   final String manufacturer;
   final String status;
@@ -17,6 +20,9 @@ class LpuPresentationRecord {
   const LpuPresentationRecord({
     required this.drugId,
     required this.statusId,
+    this.ball,
+    this.comment = '',
+    this.documentIds = const [],
     required this.drugName,
     required this.manufacturer,
     required this.status,

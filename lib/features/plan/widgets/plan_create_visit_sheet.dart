@@ -157,8 +157,6 @@ class PlanCreateVisitSheetState extends ConsumerState<PlanCreateVisitSheet> {
 
   bool get _canSubmit {
     if (_selectedOrg == null) return false;
-    if (_isLpu && _selectedDoctorIds.isEmpty) return false;
-    if (_selectedForm == null) return false;
     return true;
   }
 
@@ -178,8 +176,13 @@ class PlanCreateVisitSheetState extends ConsumerState<PlanCreateVisitSheet> {
     required List<_PickerOption<T>> options,
     required T? selected,
     bool searchable = false,
+    Future<List<_PickerOption<T>>> Function(String query)? remoteSearch,
   }) async {
     final queryCtrl = TextEditingController();
+    var displayedOptions = options;
+    var hasRemoteResults = false;
+    var searchGeneration = 0;
+    Timer? searchDebounce;
     final result = await showModalBottomSheet<T>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -190,9 +193,10 @@ class PlanCreateVisitSheetState extends ConsumerState<PlanCreateVisitSheet> {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             List<_PickerOption<T>> filtered() {
-              if (!searchable || queryCtrl.text.trim().isEmpty) return options;
+              final source = hasRemoteResults ? displayedOptions : options;
+              if (!searchable || queryCtrl.text.trim().isEmpty) return source;
               final q = queryCtrl.text.toLowerCase().trim();
-              return options
+              return source
                   .where((e) => e.label.toLowerCase().contains(q))
                   .toList();
             }
@@ -231,7 +235,39 @@ class PlanCreateVisitSheetState extends ConsumerState<PlanCreateVisitSheet> {
                         ),
                         child: TextField(
                           controller: queryCtrl,
-                          onChanged: (_) => setModalState(() {}),
+                          onChanged: (value) {
+                            final query = value.trim();
+                            final generation = ++searchGeneration;
+                            searchDebounce?.cancel();
+                            setModalState(() {
+                              hasRemoteResults = false;
+                              displayedOptions = options;
+                            });
+                            if (remoteSearch == null || query.length < 2) {
+                              return;
+                            }
+                            searchDebounce = Timer(
+                              const Duration(milliseconds: 350),
+                              () async {
+                                try {
+                                  final results = await remoteSearch(query);
+                                  if (!ctx.mounted ||
+                                      generation != searchGeneration) {
+                                    return;
+                                  }
+                                  setModalState(() {
+                                    displayedOptions = results;
+                                    hasRemoteResults = true;
+                                  });
+                                } catch (error) {
+                                  logSwallowed(
+                                    error,
+                                    'PlanCreateVisitSheet.searchOrganizations',
+                                  );
+                                }
+                              },
+                            );
+                          },
                           style: GoogleFonts.manrope(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w500,
@@ -338,6 +374,7 @@ class PlanCreateVisitSheetState extends ConsumerState<PlanCreateVisitSheet> {
         );
       },
     );
+    searchDebounce?.cancel();
     queryCtrl.dispose();
     return result;
   }
@@ -599,7 +636,6 @@ class PlanCreateVisitSheetState extends ConsumerState<PlanCreateVisitSheet> {
     final org = _selectedOrg!;
     final orgId = org.id;
     final visitFormatId = _resolveVisitFormatId();
-    if (visitFormatId == null) return;
 
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
@@ -638,7 +674,7 @@ class PlanCreateVisitSheetState extends ConsumerState<PlanCreateVisitSheet> {
       district: org.district,
       visitDate: visitDate,
       comment: comment,
-      visitFormat: _selectedForm!,
+      visitFormat: _selectedForm,
       visitFormatId: visitFormatId,
     );
 
@@ -802,6 +838,27 @@ class PlanCreateVisitSheetState extends ConsumerState<PlanCreateVisitSheet> {
                           : context.l10n.t('selectPharmacyTitle'),
                       selected: selectedOrgId,
                       searchable: true,
+                      remoteSearch: (query) async {
+                        final repository = ref.read(
+                          organisationsDirectoryRepositoryProvider,
+                        );
+                        final results = await repository.searchModels(
+                          query: query,
+                          typeIds: _isLpu ? const [2] : const [1],
+                          global: true,
+                        );
+                        if (results.isNotEmpty) {
+                          await repository.upsertLocalModels(results);
+                        }
+                        return results
+                            .map(
+                              (org) => _PickerOption<int>(
+                                value: org.id,
+                                label: org.name,
+                              ),
+                            )
+                            .toList(growable: false);
+                      },
                       options: _allOrgs
                           .map(
                             (org) => _PickerOption<int>(
@@ -812,9 +869,11 @@ class PlanCreateVisitSheetState extends ConsumerState<PlanCreateVisitSheet> {
                           .toList(),
                     );
                     if (!mounted || picked == null) return;
-                    final org = _allOrgs
-                        .where((o) => o.id == picked)
-                        .firstOrNull;
+                    var org = _allOrgs.where((o) => o.id == picked).firstOrNull;
+                    org ??= await ref
+                        .read(organisationsDirectoryRepositoryProvider)
+                        .getModelById(picked);
+                    if (!mounted || org == null) return;
                     setState(() {
                       _selectedOrg = org;
                       _selectedDoctorIds.clear();

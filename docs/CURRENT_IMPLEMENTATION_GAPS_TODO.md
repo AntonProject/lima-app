@@ -1,5 +1,38 @@
 # Текущий остаток работ: handoff TODO
 
+## Актуальный статус · 2026-11-26
+
+Шесть исходных кодовых блоков закрыты локально: typed booking terms/flag/
+contracts во всех order paths, честный offline order status, `WorkdayRepository`
+с независимым refresh, workday retry/parking, offline image cache и архитектурные
+границы. После Android startup исправления полный Flutter suite — 243/243;
+`flutter analyze --no-pub` чистый. Android debug APK compile-check остановлен
+после пяти минут без прогресса; compile/runtime не подтверждены.
+Проверки/приоритеты ведутся в [`PARITY_FIX_BACKLOG.md`](../PARITY_FIX_BACKLOG.md)
+и [`WEB_MOBILE_PARITY_REVIEW.md`](../WEB_MOBILE_PARITY_REVIEW.md).
+
+В локальном коде не найдено доказанного исправления для seller SIRIUS: имя не
+передаётся в `/Visits/add`, а server specification возвращается готовым файлом.
+26.11 ad-hoc iOS build успешно запущен на iPhone 16 Simulator (iOS 26.5),
+пользователь повторно вошёл. Smoke подтвердил поиск M7 DORIXONA, список
+Фармкружка с препаратами и позициями без материалов, Retry и реальное
+воспроизведение видео Абеллы, а также открытие Files picker и возврат после
+«Сохранить»; файл «Че у вас здесь происходит full…», 3,3 МБ, виден в Files →
+Недавние. Price preview подтверждён: TESTIUS 61 600 → 67 200 UZS; checkout и
+успешно отправленный заказ №105914 совпали на 67 200. SIRIUS seller
+request/response и workday/offline cold-start ещё не подтверждены.
+Android runtime исключён до подключения физического устройства. Кодовый путь
+зависания до `runApp()` исправлен локально bounded waits/fallback; устройство и
+logcat пользователь проверит отдельно. Следующий шаг — закончить кодовый аудит
+остатка, seller проверить только в подходящем профиле; затем один финальный
+iOS smoke и полный отчёт, после него ранее запрошенный +1 build/store release.
+
+В текущем проходе закрыт ещё один подтверждённый локальный разрыв: online
+неизвестная/недоступная настройка обязательной геолокации теперь fail-closed,
+последний подтверждённый флаг кешируется, offline draft не блокируется.
+Интеграционные тесты workday дополнены проверками 401/403 recovery и 409/422
+reconciliation.
+
 Дата аудита: 2026-08-20
 
 Назначение: дать следующей модели однозначный порядок работ по брони из ЛПУ,
@@ -351,3 +384,6 @@ flutter test
   HTTP-классов ошибок.
 - [ ] Ручной cold-start/offline smoke для файловых изображений и проверки
   поведения backend при выключенном prepayment flag.
+# Сводка остатка · 2026-11-26
+
+Кодовые фиксы и регрессии по ранее перечисленным пунктам закрыты согласно [сводному отчету](../WORK_REPORT.md). Не повторять suite и пройденный iOS сценарий без изменения кода. Остаются только отдельные подтверждения: профиль/request-response SIRIUS, workday/offline UI на dev, Android logcat после подключения физического устройства. Статический просмотр Android кода выявил возможное зависание до `runApp()` на awaited init native plugins; конкретная причина по скриншоту не устанавливается.

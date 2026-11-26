@@ -10,6 +10,7 @@ import 'package:lima/features/collections/providers/collections_repository_provi
 import 'package:lima/core/utils/swallowed.dart';
 
 class CartItemSnapshot {
+  final int? cartItemId;
   final int drugId;
   final String name;
   final String manufacturer;
@@ -25,6 +26,9 @@ class CartItemSnapshot {
   final int? prepaymentPercent;
   final int? buyerType;
   final int? contractId;
+  final int? marginId;
+  final int? paymentVariantId;
+  final int? marginPercent;
   final String? imageUrl;
   final int? plannedVisitId;
 
@@ -36,6 +40,7 @@ class CartItemSnapshot {
   final int? bindingDrugId;
 
   const CartItemSnapshot({
+    this.cartItemId,
     required this.drugId,
     required this.name,
     required this.manufacturer,
@@ -51,6 +56,9 @@ class CartItemSnapshot {
     this.prepaymentPercent,
     this.buyerType,
     this.contractId,
+    this.marginId,
+    this.paymentVariantId,
+    this.marginPercent,
     this.imageUrl,
     this.plannedVisitId,
     this.currentStockId,
@@ -61,6 +69,7 @@ class CartItemSnapshot {
 
   CartItemSnapshot copyWith({int? quantity}) {
     return CartItemSnapshot(
+      cartItemId: cartItemId,
       drugId: drugId,
       name: name,
       manufacturer: manufacturer,
@@ -76,6 +85,9 @@ class CartItemSnapshot {
       prepaymentPercent: prepaymentPercent,
       buyerType: buyerType,
       contractId: contractId,
+      marginId: marginId,
+      paymentVariantId: paymentVariantId,
+      marginPercent: marginPercent,
       imageUrl: imageUrl,
       plannedVisitId: plannedVisitId,
       currentStockId: currentStockId,
@@ -85,6 +97,7 @@ class CartItemSnapshot {
 
   Map<String, dynamic> toJson() {
     return {
+      if (cartItemId != null) 'cart_item_id': cartItemId,
       'drug_id': drugId,
       'name': name,
       'manufacturer': manufacturer,
@@ -100,6 +113,9 @@ class CartItemSnapshot {
       if (prepaymentPercent != null) 'prepayment_percent': prepaymentPercent,
       if (buyerType != null) 'buyer_type': buyerType,
       if (contractId != null) 'contract_id': contractId,
+      if (marginId != null) 'margin_id': marginId,
+      if (paymentVariantId != null) 'payment_variant_id': paymentVariantId,
+      if (marginPercent != null) 'margin_percent': marginPercent,
       if (imageUrl != null) 'image_url': imageUrl,
       if (plannedVisitId != null) 'planned_visit_id': plannedVisitId,
       if (currentStockId != null) 'current_stock_id': currentStockId,
@@ -110,6 +126,7 @@ class CartItemSnapshot {
   factory CartItemSnapshot.fromJson(Map<String, dynamic> json) {
     final isWholesaler = _toBool(json['is_wholesaler']);
     return CartItemSnapshot(
+      cartItemId: _toInt(json['cart_item_id']),
       drugId: json['drug_id'] as int,
       name: json['name'] as String,
       manufacturer: json['manufacturer'] as String,
@@ -128,6 +145,9 @@ class CartItemSnapshot {
           _toInt(json['buyer_type']) ??
           (isWholesaler == null ? null : (isWholesaler ? 1 : 0)),
       contractId: _toInt(json['contract_id']),
+      marginId: _toInt(json['margin_id']),
+      paymentVariantId: _toInt(json['payment_variant_id']),
+      marginPercent: _toInt(json['margin_percent']),
       currentStockId: json['current_stock_id'] as int?,
       bindingDrugId: json['binding_drug_id'] as int?,
       imageUrl: json['image_url'] as String?,
@@ -145,6 +165,9 @@ class CartItemSnapshot {
     int? prepaymentPercent,
     int? buyerType,
     int? contractId,
+    int? marginId,
+    int? paymentVariantId,
+    int? marginPercent,
     int? plannedVisitId,
   }) {
     return CartItemSnapshot(
@@ -163,6 +186,9 @@ class CartItemSnapshot {
       prepaymentPercent: prepaymentPercent,
       buyerType: buyerType,
       contractId: contractId,
+      marginId: marginId,
+      paymentVariantId: paymentVariantId,
+      marginPercent: marginPercent,
       imageUrl: drug.imageUrl,
       plannedVisitId: plannedVisitId,
       currentStockId: drug.currentStockId,
@@ -245,17 +271,13 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
     final cartItems = storedCartItems
         .map((item) => CartItemSnapshot.fromJson(item.toMap()))
         .toList(growable: false);
-
-    final activeCartItems = _filterExpiredCart(cartItems);
+    final visibleCartItems = retainCartDraftsForDisplay(cartItems);
 
     state = state.copyWith(
       favoritePharmacyIds: favoritePharmacyIds,
-      cartItems: activeCartItems,
+      cartItems: visibleCartItems,
       isReady: true,
     );
-    if (activeCartItems.length != cartItems.length) {
-      await _persistCart(activeCartItems);
-    }
 
     try {
       final remoteIds = await _favorites.getRemoteFavoriteOrgIds();
@@ -269,51 +291,18 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
       // Keep local favorites when API is unavailable.
     }
 
-    // Load server-side cart — overwrites local cache if server returns items.
+    // A successful server response is authoritative for server-backed drafts,
+    // including an empty response. Keep only local-only drafts that have not
+    // received server identifiers yet.
     try {
       final serverItems = await _cart.getServerCart();
-      if (serverItems.isNotEmpty) {
-        final cartItems = serverItems.map((serverItem) {
-          final localMatch = activeCartItems
-              .cast<CartItemSnapshot?>()
-              .firstWhere(
-                (localItem) =>
-                    localItem != null &&
-                    localItem.pharmacyId == serverItem.pharmacyId &&
-                    (localItem.currentStockId == serverItem.currentStockId ||
-                        localItem.drugId == serverItem.drugId),
-                orElse: () => null,
-              );
-          final mapped = CartItemSnapshot.fromJson(serverItem.toMap());
-          if (localMatch == null) return mapped;
-          return CartItemSnapshot(
-            drugId: mapped.drugId,
-            name: mapped.name,
-            manufacturer: mapped.manufacturer,
-            price: mapped.price,
-            serialNumber: mapped.serialNumber,
-            expiryDate: mapped.expiryDate,
-            stock: mapped.stock,
-            quantity: mapped.quantity,
-            pharmacyId: mapped.pharmacyId,
-            pharmacyName: mapped.pharmacyName,
-            addedAt: mapped.addedAt,
-            cartId: mapped.cartId,
-            prepaymentPercent:
-                mapped.prepaymentPercent ?? localMatch.prepaymentPercent,
-            buyerType: mapped.buyerType ?? localMatch.buyerType,
-            contractId: mapped.contractId ?? localMatch.contractId,
-            imageUrl: mapped.imageUrl ?? localMatch.imageUrl,
-            plannedVisitId: localMatch.plannedVisitId,
-            currentStockId: mapped.currentStockId,
-            bindingDrugId: mapped.bindingDrugId,
-          );
-        }).toList();
-        // Extract the cart ID from the first item so we can delete it later.
-        final cartId = serverItems.first.cartId;
-        state = state.copyWith(cartItems: cartItems, serverCartId: cartId);
-        await _persistCart(cartItems);
-      }
+      final merged = mergeServerCartSnapshot(cartItems, serverItems);
+      state = state.copyWith(
+        cartItems: merged.items,
+        serverCartId: merged.serverCartId,
+        clearServerCartId: merged.serverCartId == null,
+      );
+      await _persistCart(merged.items);
     } catch (_) {
       // Keep local cart when API is unavailable (offline mode).
     }
@@ -328,7 +317,7 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
             .toList(growable: false),
       );
 
-  Future<bool> toggleFavoritePharmacy(int pharmacyId) async {
+  Future<bool?> toggleFavoritePharmacy(int pharmacyId) async {
     final next = {...state.favoritePharmacyIds};
     final had = next.contains(pharmacyId);
     if (had) {
@@ -356,6 +345,7 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
           );
         }
         await _persistFavorites(state.favoritePharmacyIds);
+        return null;
       }
       if (result.queued) {
         pulseOfflineBanner(_ref);
@@ -370,6 +360,7 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
       }
       state = state.copyWith(favoritePharmacyIds: restored);
       await _persistFavorites(restored);
+      return null;
     }
     return !had;
   }
@@ -382,16 +373,23 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
     int? prepaymentPercent,
     int? buyerType,
     int? contractId,
+    int? marginId,
+    int? paymentVariantId,
+    int? marginPercent,
     int? plannedVisitId,
   }) async {
     final items = [...state.cartItems];
     final index = items.indexWhere(
       (item) =>
           item.drugId == drug.id &&
+          item.currentStockId == drug.currentStockId &&
           item.pharmacyId == pharmacyId &&
           (item.prepaymentPercent ?? 100) == (prepaymentPercent ?? 100) &&
           (item.buyerType ?? 0) == (buyerType ?? 0) &&
           item.contractId == contractId &&
+          item.marginId == marginId &&
+          item.paymentVariantId == paymentVariantId &&
+          item.marginPercent == marginPercent &&
           item.plannedVisitId == plannedVisitId,
     );
     if (index == -1) {
@@ -405,6 +403,9 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
           prepaymentPercent: prepaymentPercent,
           buyerType: buyerType,
           contractId: contractId,
+          marginId: marginId,
+          paymentVariantId: paymentVariantId,
+          marginPercent: marginPercent,
           plannedVisitId: plannedVisitId,
         ),
       );
@@ -427,6 +428,7 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
     int quantity, {
     int? pharmacyId,
     int? cartId,
+    int? currentStockId,
     int? prepaymentPercent,
     int? buyerType,
     int? contractId,
@@ -435,6 +437,9 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
     final items = [...state.cartItems];
     final index = items.indexWhere((item) {
       if (item.drugId != drugId) return false;
+      if (currentStockId != null && item.currentStockId != currentStockId) {
+        return false;
+      }
       if (cartId != null && item.cartId != cartId) return false;
       if (pharmacyId != null && item.pharmacyId != pharmacyId) return false;
       if (prepaymentPercent != null) {
@@ -448,6 +453,8 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
       return true;
     });
     if (index == -1) return;
+    final removedItem = quantity <= 0 ? items[index] : null;
+    final cartItemId = removedItem?.cartItemId;
     if (quantity <= 0) {
       items.removeAt(index);
     } else {
@@ -457,6 +464,15 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
     await _persistCart(items);
     if (_ref.read(isOfflineProvider)) {
       pulseOfflineBanner(_ref);
+    } else if (cartItemId != null) {
+      try {
+        await _cart.deleteServerCartItem(cartItemId);
+      } catch (error) {
+        logSwallowed(error, 'AppCollectionsNotifier.deleteServerCartItem');
+        final restoredItems = [...state.cartItems]..insert(index, removedItem!);
+        state = state.copyWith(cartItems: restoredItems);
+        await _persistCart(restoredItems);
+      }
     }
   }
 
@@ -528,35 +544,140 @@ class AppCollectionsNotifier extends StateNotifier<AppCollectionsState> {
   }
 
   Future<void> clearExpiredCartItems() async {
-    final active = _filterExpiredCart(state.cartItems);
-    if (active.length == state.cartItems.length) return;
-    state = state.copyWith(cartItems: active);
-    await _persistCart(active);
+    // Web keeps expired drafts visible with an "Expired" label. Keep this
+    // method as a no-op for existing callers; expiry is presentation only.
   }
+}
 
-  static List<CartItemSnapshot> _filterExpiredCart(
-    List<CartItemSnapshot> items,
-  ) {
-    final now = DateTime.now();
-    final active = <CartItemSnapshot>[];
-    for (final item in items) {
-      final addedAt = item.addedAt;
-      if (addedAt == null || addedAt.isEmpty) {
-        active.add(item);
-        continue;
+bool isCartItemExpired(String? addedAt, {DateTime? now}) {
+  if (addedAt == null || addedAt.isEmpty) return false;
+  final created = DateTime.tryParse(addedAt);
+  if (created == null) return false;
+  return !created.add(const Duration(hours: 12)).isAfter(now ?? DateTime.now());
+}
+
+bool isCartItemNearExpiry(String? addedAt, {DateTime? now}) {
+  if (isCartItemExpired(addedAt, now: now)) return false;
+  final created = DateTime.tryParse(addedAt ?? '');
+  if (created == null) return false;
+  final remaining = created
+      .add(const Duration(hours: 12))
+      .difference(now ?? DateTime.now());
+  return remaining <= const Duration(hours: 3);
+}
+
+String? cartStockWarningKey(int? available, int quantity) {
+  if (available == null || available >= quantity) return null;
+  return available <= 0 ? 'cartStockEmpty' : 'cartStockInsufficient';
+}
+
+@visibleForTesting
+List<CartItemSnapshot> retainCartDraftsForDisplay(
+  List<CartItemSnapshot> items,
+) => items;
+
+@visibleForTesting
+CartSnapshotMerge mergeServerCartSnapshot(
+  List<CartItemSnapshot> localItems,
+  List<CartServerItem> serverItems,
+) {
+  final consumedLocalIndexes = <int>{};
+  final merged = <CartItemSnapshot>[];
+  for (final serverItem in serverItems) {
+    var localIndex = -1;
+    final sameProductIndexes = <int>[];
+    for (var i = 0; i < localItems.length; i++) {
+      if (consumedLocalIndexes.contains(i)) continue;
+      final local = localItems[i];
+      if (serverItem.cartItemId != null &&
+          local.cartItemId == serverItem.cartItemId) {
+        localIndex = i;
+        break;
       }
-      final created = DateTime.tryParse(addedAt);
-      if (created == null) {
-        active.add(item);
-        continue;
-      }
-      final expiresAt = created.add(const Duration(hours: 12));
-      if (expiresAt.isAfter(now)) {
-        active.add(item);
+      final sameProduct =
+          local.pharmacyId == serverItem.pharmacyId &&
+          ((local.currentStockId != null && serverItem.currentStockId != null)
+              ? local.currentStockId == serverItem.currentStockId
+              : local.drugId == serverItem.drugId);
+      final canFallbackMatch =
+          serverItem.cartItemId == null || local.cartItemId == null;
+      final compatibleTerms =
+          _sameKnownValue(
+            local.prepaymentPercent,
+            serverItem.prepaymentPercent,
+          ) &&
+          _sameKnownValue(local.buyerType, serverItem.buyerType) &&
+          _sameKnownValue(local.contractId, serverItem.contractId) &&
+          _sameKnownValue(local.marginId, serverItem.marginId) &&
+          _sameKnownValue(
+            local.paymentVariantId,
+            serverItem.paymentVariantId,
+          ) &&
+          _sameKnownValue(local.marginPercent, serverItem.marginPercent);
+      if (sameProduct && canFallbackMatch && compatibleTerms) {
+        sameProductIndexes.add(i);
       }
     }
-    return active;
+    // A product-only match is safe only when it identifies one local row.
+    // Separate drafts can contain the same product with different terms.
+    if (localIndex < 0 && sameProductIndexes.length == 1) {
+      localIndex = sameProductIndexes.single;
+    }
+    final localMatch = localIndex < 0 ? null : localItems[localIndex];
+    if (localIndex >= 0) consumedLocalIndexes.add(localIndex);
+    final mapped = CartItemSnapshot.fromJson(serverItem.toMap());
+    merged.add(
+      localMatch == null
+          ? mapped
+          : CartItemSnapshot(
+              cartItemId: mapped.cartItemId,
+              drugId: mapped.drugId,
+              name: mapped.name,
+              manufacturer: mapped.manufacturer,
+              price: mapped.price,
+              serialNumber: mapped.serialNumber,
+              expiryDate: mapped.expiryDate,
+              stock: mapped.stock,
+              quantity: mapped.quantity,
+              pharmacyId: mapped.pharmacyId,
+              pharmacyName: mapped.pharmacyName,
+              addedAt: mapped.addedAt,
+              cartId: mapped.cartId,
+              prepaymentPercent:
+                  mapped.prepaymentPercent ?? localMatch.prepaymentPercent,
+              buyerType: mapped.buyerType ?? localMatch.buyerType,
+              contractId: mapped.contractId ?? localMatch.contractId,
+              marginId: mapped.marginId ?? localMatch.marginId,
+              paymentVariantId:
+                  mapped.paymentVariantId ?? localMatch.paymentVariantId,
+              marginPercent: mapped.marginPercent ?? localMatch.marginPercent,
+              imageUrl: mapped.imageUrl ?? localMatch.imageUrl,
+              plannedVisitId: localMatch.plannedVisitId,
+              currentStockId: mapped.currentStockId,
+              bindingDrugId: mapped.bindingDrugId,
+            ),
+    );
   }
+
+  for (var i = 0; i < localItems.length; i++) {
+    final local = localItems[i];
+    if (consumedLocalIndexes.contains(i)) continue;
+    if (local.cartItemId == null && local.cartId == null) merged.add(local);
+  }
+  return CartSnapshotMerge(
+    items: List.unmodifiable(merged),
+    serverCartId: serverItems.firstOrNull?.cartId,
+  );
+}
+
+bool _sameKnownValue(int? localValue, int? serverValue) =>
+    localValue == null || serverValue == null || localValue == serverValue;
+
+class CartSnapshotMerge {
+  final List<CartItemSnapshot> items;
+  final int? serverCartId;
+
+  const CartSnapshotMerge({required this.items, required this.serverCartId});
 }
 
 final appCollectionsProvider =

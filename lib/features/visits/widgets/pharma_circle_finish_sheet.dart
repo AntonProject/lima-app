@@ -4,6 +4,8 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/i18n/app_i18n.dart';
 import '../../../../core/theme/app_theme.dart';
 
+int clampPharmaCircleParticipants(int value) => value.clamp(1, 100).toInt();
+
 class PharmaCircleFinishPayload {
   final String fio;
   final int participantsCount;
@@ -17,11 +19,13 @@ class PharmaCircleFinishPayload {
 class PharmaCircleFinishSheet extends StatefulWidget {
   final int drugsCount;
   final int materialsCount;
+  final DateTime startedAt;
 
   const PharmaCircleFinishSheet({
     super.key,
     required this.drugsCount,
     required this.materialsCount,
+    required this.startedAt,
   });
 
   @override
@@ -60,15 +64,15 @@ class PharmaCircleFinishSheetState extends State<PharmaCircleFinishSheet> {
         }
       }
       final v = int.tryParse(_participantsStr) ?? 1;
-      if (v < 1) _participantsStr = '1';
+      _participantsStr = clampPharmaCircleParticipants(v).toString();
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final dateTime =
-        '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year}, ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    String formatDateTime(DateTime value) =>
+        '${value.day.toString().padLeft(2, '0')}.${value.month.toString().padLeft(2, '0')}.${value.year}, ${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
     final participants = int.tryParse(_participantsStr) ?? 1;
     final canSubmit = _fioCtrl.text.trim().isNotEmpty;
     return GestureDetector(
@@ -184,7 +188,9 @@ class PharmaCircleFinishSheetState extends State<PharmaCircleFinishSheet> {
                         _step(() {
                           setState(() {
                             final cur = int.tryParse(_participantsStr) ?? 1;
-                            _participantsStr = (cur + 1).toString();
+                            _participantsStr = clampPharmaCircleParticipants(
+                              cur + 1,
+                            ).toString();
                           });
                         }, Icons.add_rounded),
                       ],
@@ -200,9 +206,15 @@ class PharmaCircleFinishSheetState extends State<PharmaCircleFinishSheet> {
                       ),
                       child: Column(
                         children: [
-                          _meta(context.l10n.t('startColon'), dateTime),
+                          _meta(
+                            context.l10n.t('startColon'),
+                            formatDateTime(widget.startedAt),
+                          ),
                           const Divider(height: 10),
-                          _meta(context.l10n.t('endColon'), dateTime),
+                          _meta(
+                            context.l10n.t('endColon'),
+                            formatDateTime(now),
+                          ),
                           const Divider(height: 10),
                           _meta(
                             context.l10n.t('discussedDrugsColon'),

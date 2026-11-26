@@ -72,11 +72,13 @@ IconData _iconOf(_MediaType t) {
 class MaterialViewerScreen extends ConsumerStatefulWidget {
   final int drugId;
   final int initialIndex;
+  final bool reportViewedDocuments;
 
   const MaterialViewerScreen({
     super.key,
     required this.drugId,
     this.initialIndex = 0,
+    this.reportViewedDocuments = false,
   });
 
   @override
@@ -89,6 +91,27 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
   final _videoControllers = <int, VideoPlayerController>{};
   bool _initialPageApplied = false;
   bool _isExporting = false;
+  final Map<int, int> _videoRetryAttempts = {};
+  final Set<int> _viewedDocumentIds = {};
+
+  void _markDocumentViewed(int index) {
+    if (!widget.reportViewedDocuments ||
+        index < 0 ||
+        index >= _viewState.materials.length) {
+      return;
+    }
+    final material = _viewState.materials[index];
+    final id = material.documentId ?? material.id;
+    if (id > 0) _viewedDocumentIds.add(id);
+  }
+
+  void _close() {
+    if (widget.reportViewedDocuments) {
+      context.pop(_viewedDocumentIds.toList(growable: false));
+    } else {
+      context.pop();
+    }
+  }
 
   MaterialViewerKey get _providerKey =>
       (drugId: widget.drugId, initialIndex: widget.initialIndex);
@@ -118,6 +141,17 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
     return _mediaTypeOf(m.url, m.fileType, m.fileName);
   }
 
+  String _cacheKey(String purpose, int index, {int attempt = 0}) {
+    final material = _viewState.materials[index];
+    final identity = '${material.documentId ?? material.id}:${material.url}';
+    var hash = 0x811c9dc5;
+    for (final unit in identity.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+    }
+    final documentId = material.documentId ?? material.id;
+    return 'lima_${purpose}_${widget.drugId}_${documentId}_${hash.toRadixString(16)}_r$attempt';
+  }
+
   Future<void> _prepare(int index) async {
     if (index >= _viewState.materials.length) return;
     final type = _typeAt(index);
@@ -130,24 +164,29 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
   }
 
   Future<void> _downloadToLocal(int index) async {
-    await _viewModel.ensureLocal(
+    final path = await _viewModel.ensureLocal(
       index,
-      cacheName: 'lima_img_${widget.drugId}_$index',
+      cacheName: _cacheKey('img', index),
     );
+    if (path != null) _markDocumentViewed(index);
   }
 
   Future<void> _initVideo(int index) async {
     if (_videoControllers.containsKey(index)) return;
     final savePath = await _viewModel.ensureLocal(
       index,
-      // v2 prevents an old, partially downloaded video from being reused.
-      cacheName: 'lima_vid_v2_${widget.drugId}_$index',
+      cacheName: _cacheKey(
+        'vid',
+        index,
+        attempt: _videoRetryAttempts[index] ?? 0,
+      ),
     );
     if (savePath == null) return;
 
     try {
       final controller = VideoPlayerController.file(File(savePath));
       await controller.initialize();
+      _markDocumentViewed(index);
       if (!mounted) {
         controller.dispose();
         return;
@@ -155,7 +194,12 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
       setState(() => _videoControllers[index] = controller);
     } catch (error) {
       logSwallowed(error, 'MaterialViewerScreen.initVideo');
-      _viewModel.retry(index);
+      _videoRetryAttempts.update(
+        index,
+        (attempt) => attempt + 1,
+        ifAbsent: () => 1,
+      );
+      _viewModel.markFailed(index);
     }
   }
 
@@ -169,7 +213,7 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
           _viewState.localPaths[index] ??
           await _viewModel.ensureLocal(
             index,
-            cacheName: 'lima_download_v3_${widget.drugId}_$fileName',
+            cacheName: _cacheKey('download', index),
           );
       if (savePath == null || !(await File(savePath).exists())) {
         throw StateError('Material file was not downloaded');
@@ -226,15 +270,14 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
   Future<void> _previewExternal(int index) async {
     if (index >= _viewState.materials.length) return;
     final material = _viewState.materials[index];
-    final title = (material.title.isEmpty ? 'file_$index' : material.title)
-        .replaceAll(RegExp(r'[/\\:*?"<>|]'), '_');
     final savePath =
         _viewState.localPaths[index] ??
         await _viewModel.ensureLocal(
           index,
-          cacheName: 'lima_preview_v2_${widget.drugId}_$title',
+          cacheName: _cacheKey('preview', index),
         );
     if (savePath == null) return;
+    _markDocumentViewed(index);
 
     try {
       final result = await OpenFilex.open(savePath);
@@ -263,12 +306,40 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
         body: SafeArea(
           child: Column(
             children: [
-              _buildHeader(''),
+              _buildHeader(
+                viewState.drug?.name ?? '',
+                showDownload: viewState.materials.isNotEmpty,
+              ),
               Expanded(
                 child: Center(
-                  child: Text(
-                    context.l10n.t('materialsNotFound'),
-                    style: const TextStyle(color: Colors.white70),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.insert_drive_file_outlined,
+                        size: 64,
+                        color: Colors.white38,
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        context.l10n.t('materialsNotFound'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 18,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _close,
+                    child: Text(context.l10n.t('close')),
                   ),
                 ),
               ),
@@ -313,13 +384,13 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
     );
   }
 
-  Widget _buildHeader(String drugName) {
+  Widget _buildHeader(String drugName, {bool showDownload = true}) {
     return Container(
       color: const Color(0xFF111421),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Row(
         children: [
-          _TopBtn(icon: Icons.close_rounded, onTap: () => context.pop()),
+          _TopBtn(icon: Icons.close_rounded, onTap: _close),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -347,11 +418,12 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
               ],
             ),
           ),
-          _TopBtn(
-            icon: Icons.download_rounded,
-            isBusy: _isExporting,
-            onTap: () => _saveToFiles(_viewState.currentIndex),
-          ),
+          if (showDownload)
+            _TopBtn(
+              icon: Icons.download_rounded,
+              isBusy: _isExporting,
+              onTap: () => _saveToFiles(_viewState.currentIndex),
+            ),
         ],
       ),
     );

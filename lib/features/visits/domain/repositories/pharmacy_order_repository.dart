@@ -34,6 +34,7 @@ abstract interface class PharmacyOrderRepository {
     required int orderUserId,
     required int organizationId,
     int? plannedVisitId,
+    int? sourceVisitId,
     required PharmacyOrderPricingTerms pricingTerms,
     required bool isWholesaler,
     required String orderComment,

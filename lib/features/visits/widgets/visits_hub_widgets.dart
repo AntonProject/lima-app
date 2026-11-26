@@ -38,15 +38,22 @@ class _TabBtn extends StatelessWidget {
 
 class _SegmentedTypeSelector extends StatelessWidget {
   final bool isLpu;
+  final bool showLpu;
   final ValueChanged<bool> onChanged;
 
-  const _SegmentedTypeSelector({required this.isLpu, required this.onChanged});
+  const _SegmentedTypeSelector({
+    required this.isLpu,
+    required this.showLpu,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final segmentWidth = (constraints.maxWidth - 8) / 2;
+        final segmentWidth = showLpu
+            ? (constraints.maxWidth - 8) / 2
+            : constraints.maxWidth - 8;
         return Container(
           height: 42,
           padding: const EdgeInsets.all(4),
@@ -56,30 +63,32 @@ class _SegmentedTypeSelector extends StatelessWidget {
           ),
           child: Stack(
             children: [
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                left: isLpu ? 0 : segmentWidth,
-                top: 0,
-                width: segmentWidth,
-                height: 34,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: AppColors.primary,
-                    borderRadius: BorderRadius.circular(10),
-                    boxShadow: shadowSm,
-                  ),
-                ),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: _TabBtn(
-                      label: context.l10n.t('lpu'),
-                      active: isLpu,
-                      onTap: () => onChanged(true),
+              if (showLpu)
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 180),
+                  curve: Curves.easeOut,
+                  left: isLpu ? 0 : segmentWidth,
+                  top: 0,
+                  width: segmentWidth,
+                  height: 34,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: AppColors.primary,
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: shadowSm,
                     ),
                   ),
+                ),
+              Row(
+                children: [
+                  if (showLpu)
+                    Expanded(
+                      child: _TabBtn(
+                        label: context.l10n.t('lpu'),
+                        active: isLpu,
+                        onTap: () => onChanged(true),
+                      ),
+                    ),
                   Expanded(
                     child: _TabBtn(
                       label: context.l10n.t('pharmacies'),

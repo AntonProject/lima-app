@@ -87,7 +87,8 @@ extension _PharmacyStockScreenUi on _PharmacyStockScreenState {
                     itemCount: filtered.length,
                     itemBuilder: (_, i) {
                       final drug = filtered[i];
-                      final qty = viewState.quantities[drug.id];
+                      final qty =
+                          viewState.quantities[drug.currentStockId ?? drug.id];
                       final isOverStock =
                           qty != null && viewState.isOverStock(drug, qty);
                       return Padding(
@@ -154,11 +155,25 @@ extension _PharmacyStockScreenUi on _PharmacyStockScreenState {
                                         context.l10n.t(
                                           'expiryColon',
                                           args: {
-                                            'value':
-                                                drug.expiryDate?.isNotEmpty ==
-                                                    true
-                                                ? drug.expiryDate!
-                                                : '—',
+                                            'value': formatStockExpiryDate(
+                                              drug.expiryDate,
+                                            ),
+                                          },
+                                        ),
+                                        style: GoogleFonts.manrope(
+                                          fontSize: 12,
+                                          color: AppColors.secondaryText,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        context.l10n.t(
+                                          'inBoxColon',
+                                          args: {
+                                            'value': stockPackageValue(
+                                              context,
+                                              drug,
+                                            ),
                                           },
                                         ),
                                         style: GoogleFonts.manrope(

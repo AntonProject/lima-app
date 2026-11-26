@@ -385,7 +385,7 @@ extension _NewBronScreenUi on _NewBronScreenState {
                         ],
                         const SizedBox(height: 3),
                         Text(
-                          '${formatUzs(_drugById[id]?.price ?? 0)} x ${_qtyByDrugId[id]} = ${formatUzs((_drugById[id]?.price ?? 0) * (_qtyByDrugId[id] ?? 0))}',
+                          '${formatUzsPrecise(_drugById[id]?.price ?? 0)} x ${_qtyByDrugId[id]} = ${formatUzsPrecise((_drugById[id]?.price ?? 0) * (_qtyByDrugId[id] ?? 0))}',
                           style: GoogleFonts.manrope(
                             fontSize: 13,
                             color: AppColors.secondaryText,

@@ -198,7 +198,7 @@ class Organisation {
   final String? classificationName;
   final int? medRepId;
   final String? medRepName;
-  final bool visited;
+  final bool? visited;
 
   /// Whether the organization is funded from the state budget.
   ///
@@ -248,7 +248,7 @@ class Organisation {
     this.classificationName,
     this.medRepId,
     this.medRepName,
-    this.visited = false,
+    this.visited,
     this.isBudget,
     this.dateCreate,
     this.revisionStatus,
@@ -293,17 +293,18 @@ class Organisation {
   bool? get worksWithUs {
     final raw = rawJsonMap;
 
-    // The directory API exposes the relationship through med_rep_id. A
-    // non-null value means the organisation is assigned to an MP; null means
-    // it is not assigned. `visited` is only visit history and must not drive
-    // this badge.
+    // The web organization card derives this badge from `visited`, so it is
+    // authoritative when present. Assignment is only a fallback for older
+    // cached rows that predate the field.
+    if (visited != null) return visited;
+    if (raw.containsKey('visited')) return _toNullableBool(raw['visited']);
+
     if (raw.containsKey('med_rep_id')) {
       return _hasAssignedMedRep(raw['med_rep_id']);
     }
     if (medRepId != null) return true;
 
-    // Keep support for older cached payloads that used an explicit partner
-    // flag, but never fall back to `visited`.
+    // Keep support for legacy cached payloads with a dedicated partner flag.
     for (final key in const [
       'is_working_with_us',
       'working_with_us',
@@ -392,7 +393,7 @@ class Organisation {
       classificationName: _toStringOrNull(json['classification_name']),
       medRepId: _toInt(json['med_rep_id']),
       medRepName: _toStringOrNull(json['med_rep_name']),
-      visited: _toBool(json['visited']),
+      visited: _toNullableBool(json['visited']),
       isBudget: isBudget,
       dateCreate: _toStringOrNull(json['date_create']),
       revisionStatus: _toStringOrNull(json['revision_status']),
@@ -434,7 +435,7 @@ class Organisation {
     'classification_name': classificationName,
     'med_rep_id': medRepId,
     'med_rep_name': medRepName,
-    'visited': visited ? 1 : 0,
+    'visited': visited == null ? null : (visited! ? 1 : 0),
     'is_budget': isBudget == null ? null : (isBudget! ? 1 : 0),
     'date_create': dateCreate,
     'revision_status': revisionStatus,
@@ -576,6 +577,9 @@ class Drug {
   /// Binding-level drug ID (drug_binding.drug.id, not the dict drug_id).
   final int? bindingDrugId;
 
+  /// Dictionary drug ID used by pharmacy order and price calculation APIs.
+  final int? dictionaryDrugId;
+
   /// Product photo supplied by the drug binding/price-list API.
   final String? imageUrl;
   final String? cachedImagePath;
@@ -600,6 +604,7 @@ class Drug {
     this.documentsCount = 0,
     this.currentStockId,
     this.bindingDrugId,
+    this.dictionaryDrugId,
     this.imageUrl,
     this.cachedImagePath,
     this.unitsPerPackage,
@@ -619,6 +624,7 @@ class Drug {
     documentsCount: documentsCount,
     currentStockId: currentStockId,
     bindingDrugId: bindingDrugId,
+    dictionaryDrugId: dictionaryDrugId,
     imageUrl: imageUrl,
     cachedImagePath: cachedImagePath,
     unitsPerPackage: unitsPerPackage,
@@ -638,6 +644,7 @@ class Drug {
     documentsCount: json['documents_count'] as int? ?? 0,
     currentStockId: json['current_stock_id'] as int?,
     bindingDrugId: json['binding_drug_id'] as int?,
+    dictionaryDrugId: json['dictionary_drug_id'] as int?,
     imageUrl: json['image_url'] as String?,
     cachedImagePath: json['image_cached_path'] as String?,
     unitsPerPackage: (json['units_per_package'] as num?)?.toInt(),

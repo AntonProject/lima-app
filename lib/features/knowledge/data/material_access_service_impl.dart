@@ -18,18 +18,24 @@ class MaterialAccessServiceImpl implements MaterialAccessService {
   Future<String> ensureLocal(
     DrugMaterial material, {
     required String cacheName,
+    bool forceRefresh = false,
   }) async {
     final cached = material.cachedPath ?? '';
-    if (cached.isNotEmpty && await _hasContent(File(cached))) return cached;
+    if (!forceRefresh && cached.isNotEmpty && await _hasContent(File(cached))) {
+      return cached;
+    }
 
     final rawPath = material.url;
     if (rawPath.isEmpty) throw StateError('Material URL is empty');
     final directory = Directory.systemTemp;
     if (!await directory.exists()) await directory.create(recursive: true);
     final extension = _extension(material.fileName, rawPath, material.fileType);
-    final savePath = '${directory.path}/$cacheName.$extension';
+    final refreshSuffix = forceRefresh
+        ? '_refresh_${DateTime.now().microsecondsSinceEpoch}'
+        : '';
+    final savePath = '${directory.path}/$cacheName$refreshSuffix.$extension';
     final target = File(savePath);
-    if (await _hasContent(target)) return savePath;
+    if (!forceRefresh && await _hasContent(target)) return savePath;
 
     final partialPath = '$savePath.part';
     final partial = File(partialPath);

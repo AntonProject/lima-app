@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/network/remote_api_service.dart';
 
 import '../data/organisations_repository.dart';
 import '../domain/repositories/organisations_directory_repository.dart';
@@ -28,3 +29,9 @@ final visitsHubViewModelProvider =
         searchOrganisations: ref.watch(searchOrganisationsProvider),
       );
     });
+
+final lpuAccessProvider = FutureProvider.autoDispose<bool?>((ref) {
+  return ref
+      .watch(remoteApiServiceProvider)
+      .getGlobalBoolean('feature.access.LPU');
+});

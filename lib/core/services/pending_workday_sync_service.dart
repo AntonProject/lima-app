@@ -117,7 +117,7 @@ class PendingWorkdaySyncService {
           permanent || _retryPolicy.shouldPark(attempts: attempts);
       await _db.recordPendingWorkdayEventFailure(
         id: id,
-        error: '$error',
+        error: _formatError(error),
         status: shouldPark ? 'parked' : 'retryScheduled',
         nextRetryAt: shouldPark
             ? null
@@ -135,6 +135,30 @@ class PendingWorkdaySyncService {
     if (error is DioException) return error.response?.statusCode;
     if (error is RemotePushException) return error.statusCode;
     return null;
+  }
+
+  static String _formatError(Object error) {
+    if (error is RemotePushException) {
+      final status = error.statusCode;
+      final message = error.displayMessage;
+      return [
+        if (status != null) 'HTTP $status',
+        if (message.isNotEmpty) message,
+      ].join(': ');
+    }
+    if (error is DioException) {
+      final status = error.response?.statusCode;
+      final data = error.response?.data;
+      final serverMessage = data is Map ? data['message']?.toString() : null;
+      final message = serverMessage?.trim().isNotEmpty == true
+          ? serverMessage!.trim()
+          : error.message;
+      return [
+        if (status != null) 'HTTP $status',
+        if (message != null && message.isNotEmpty) message,
+      ].join(': ');
+    }
+    return '$error';
   }
 
   static bool _isPermanent(Object error) {

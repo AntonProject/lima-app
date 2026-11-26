@@ -4,38 +4,44 @@ import 'package:lima/features/visits/domain/use_cases/build_pharmacy_order_lines
 void main() {
   const builder = BuildPharmacyOrderLines();
 
-  test('maps a valid line using stock and binding identifiers', () {
-    final result = builder([
-      const PharmacyOrderLineInput(
-        drugId: 109,
-        drugName: 'Тестовый препарат',
-        quantity: 2,
-        salePrice: 67200,
-        incomeDetailingId: 2194,
-        bindingDrugId: 26,
-      ),
-    ]);
+  test(
+    'uses binding ID for booking and dictionary ID for price calculation',
+    () {
+      final result = builder([
+        const PharmacyOrderLineInput(
+          drugId: 2666,
+          drugName: 'Тестовый препарат',
+          quantity: 2,
+          salePrice: 67200,
+          incomeDetailingId: 2194,
+          bindingDrugId: 4299,
+          dictionaryDrugId: 2666,
+        ),
+      ]);
 
-    expect(result.skippedInvalidItems, 0);
-    expect(result.lines, hasLength(1));
-    expect(result.lines.single.incomeDetailingId, 2194);
-    expect(result.lines.single.drugId, 26);
-    expect(result.lines.single.salePriceWithoutNds, 60000);
-    expect(result.lines.single.toApiMap(), {
-      'income_detailing_id': 2194,
-      'drug_id': 26,
-      'drug_name': 'Тестовый препарат',
-      'package': 2,
-      'quantity': 2,
-      'sale_price': 67200,
-      'sale_price_without_nds': 60000,
-      'price': 67200,
-      'serial_no': null,
-      'expire_date': null,
-    });
-  });
+      expect(result.skippedInvalidItems, 0);
+      expect(result.lines, hasLength(1));
+      expect(result.lines.single.incomeDetailingId, 2194);
+      expect(result.lines.single.drugId, 4299);
+      expect(result.lines.single.dictionaryDrugId, 2666);
+      expect(result.lines.single.salePriceWithoutNds, 60000);
+      expect(result.lines.single.toApiMap(), {
+        'income_detailing_id': 2194,
+        'drug_id': 4299,
+        'pricing_drug_id': 2666,
+        'drug_name': 'Тестовый препарат',
+        'package': 2,
+        'quantity': 2,
+        'sale_price': 67200,
+        'sale_price_without_nds': 60000,
+        'price': 67200,
+        'serial_no': null,
+        'expire_date': null,
+      });
+    },
+  );
 
-  test('rejects a line when binding id is absent', () {
+  test('does not require the material binding ID for an order line', () {
     final result = builder([
       const PharmacyOrderLineInput(
         drugId: 109,
@@ -46,8 +52,9 @@ void main() {
       ),
     ]);
 
-    expect(result.lines, isEmpty);
-    expect(result.skippedInvalidItems, 1);
+    expect(result.lines, hasLength(1));
+    expect(result.lines.single.drugId, 109);
+    expect(result.skippedInvalidItems, 0);
   });
 
   test('skips a line without stock binding and reports it', () {

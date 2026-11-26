@@ -27,4 +27,25 @@ void main() {
     expect(visits.single.name, 'New name');
     expect(visits.single.type, 'pharmacy');
   });
+
+  test('keeps same-time local visits for different organizations', () {
+    final visits = RecentVisitMapper.fromRows([
+      {
+        'visit_type': 'lpu',
+        'org_id': 10,
+        'organization_name': 'Clinic A',
+        'created_at': '2026-05-12T10:00:00',
+        'raw_json': '{}',
+      },
+      {
+        'visit_type': 'lpu',
+        'org_id': 11,
+        'organization_name': 'Clinic B',
+        'created_at': '2026-05-12T10:00:00',
+        'raw_json': '{}',
+      },
+    ]);
+
+    expect(visits.map((visit) => visit.name).toSet(), {'Clinic A', 'Clinic B'});
+  });
 }

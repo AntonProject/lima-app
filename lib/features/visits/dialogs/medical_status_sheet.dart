@@ -5,11 +5,11 @@ import 'package:lima/core/i18n/app_i18n.dart';
 import 'package:lima/core/theme/app_theme.dart';
 import '../domain/entities/visit_interaction.dart';
 
-Future<DrugStatus?> showMedicalStatusSheet(
+Future<LpuDrugStatusSelection?> showMedicalStatusSheet(
   BuildContext context, {
   required String drugName,
 }) {
-  return showModalBottomSheet<DrugStatus>(
+  return showModalBottomSheet<LpuDrugStatusSelection>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
@@ -280,7 +280,16 @@ class _MedicalStatusSheetState extends State<_MedicalStatusSheet> {
               ),
               child: ElevatedButton(
                 onPressed: _canSave
-                    ? () => Navigator.pop(context, _selected)
+                    ? () => Navigator.pop(
+                        context,
+                        LpuDrugStatusSelection(
+                          status: _selected!,
+                          ball: _selected == DrugStatus.familiarPrescribes
+                              ? _qty
+                              : null,
+                          comment: _commentController.text.trim(),
+                        ),
+                      )
                     : null,
                 style: ElevatedButton.styleFrom(
                   minimumSize: const Size(double.infinity, 52),

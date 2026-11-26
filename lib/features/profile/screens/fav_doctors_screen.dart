@@ -24,6 +24,13 @@ class _FavDoctorVm {
   const _FavDoctorVm({required this.doctor, required this.visitCount});
 }
 
+class _FavDoctorWorkplace {
+  final int? organizationId;
+  final Organisation? organization;
+
+  const _FavDoctorWorkplace({this.organizationId, this.organization});
+}
+
 class FavDoctorsScreen extends ConsumerStatefulWidget {
   const FavDoctorsScreen({super.key});
 
@@ -37,6 +44,7 @@ class _FavDoctorsScreenState extends ConsumerState<FavDoctorsScreen> {
   List<_FavDoctorVm> _allDoctors = [];
   int? _pressedDoctorId;
   DateTime? _lastSyncSeenAt;
+  final Set<int> _removingFavoriteDoctorIds = {};
 
   List<_FavDoctorVm> get _filtered => _allDoctors.where((vm) {
     final q = _query.toLowerCase();
@@ -73,6 +81,8 @@ class _FavDoctorsScreenState extends ConsumerState<FavDoctorsScreen> {
     return context.l10n.plural(visitCount, 'visits');
   }
 
+  bool _hasValue(String? value) => value != null && value.trim().isNotEmpty;
+
   Future<void> _onDoctorCardTap(Doctor doctor) async {
     final doctorId = doctor.id;
     if (!mounted) return;
@@ -85,32 +95,53 @@ class _FavDoctorsScreenState extends ConsumerState<FavDoctorsScreen> {
 
   Future<void> _removeFavorite(Doctor doctor) async {
     final doctorId = doctor.id;
+    if (_removingFavoriteDoctorIds.contains(doctorId)) return;
     final favorites = ref.read(favoritesRepositoryProvider);
 
-    await favorites.setDoctorFavoriteLocal(doctorId, false);
-    if (!mounted) return;
-    setState(() {
-      _allDoctors = _allDoctors
-          .where((vm) => vm.doctor.id != doctorId)
-          .toList();
-    });
-
+    setState(() => _removingFavoriteDoctorIds.add(doctorId));
     try {
-      await favorites.removeDoctorRemote(doctorId);
-      ref.invalidate(favoriteDoctorsCountProvider);
+      await favorites.setDoctorFavoriteLocal(doctorId, false);
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.l10n.t('removedFromFav'))));
-    } catch (_) {
-      if (ref.read(isOfflineProvider)) {
-        pulseOfflineBanner(ref);
+      setState(() {
+        _allDoctors = _allDoctors
+            .where((vm) => vm.doctor.id != doctorId)
+            .toList();
+      });
+      try {
+        await favorites.removeDoctorRemote(doctorId);
+        ref.invalidate(favoriteDoctorsCountProvider);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.l10n.t('removedFromFav'))),
+          );
+        }
+      } catch (_) {
+        if (ref.read(isOfflineProvider)) {
+          await favorites.enqueuePending(
+            entityType: 'doctor',
+            entityId: doctorId,
+            add: false,
+          );
+          pulseOfflineBanner(ref);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(context.l10n.t('offlineWillSend'))),
+            );
+          }
+        } else {
+          await favorites.setDoctorFavoriteLocal(doctorId, true);
+          if (mounted) {
+            await _loadDoctors();
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(context.l10n.t('dataLoadError'))),
+            );
+          }
+        }
+        ref.invalidate(favoriteDoctorsCountProvider);
       }
-      ref.invalidate(favoriteDoctorsCountProvider);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.l10n.t('removedLocallyNoSync'))),
-      );
+    } finally {
+      if (mounted) setState(() => _removingFavoriteDoctorIds.remove(doctorId));
     }
   }
 
@@ -140,15 +171,20 @@ class _FavDoctorsScreenState extends ConsumerState<FavDoctorsScreen> {
     final doctorsRepo = ref.read(doctorsDirectoryRepositoryProvider);
     final orgsRepo = ref.read(organisationsDirectoryRepositoryProvider);
     final doctorId = doctor.id;
-    // The doctor row's own organisation_id is often 0/NULL for globally-synced
-    // doctors. Resolve the real org via the link table / past visits so the
-    // workplace (region + ЛПУ name) and the "Визит" action both work.
-    var orgId = doctor.organisationId > 0 ? doctor.organisationId : null;
-    orgId ??= await doctorsRepo.getPrimaryOrgId(doctorId);
-    final org = (orgId == null || orgId <= 0)
-        ? null
-        : await orgsRepo.getModelById(orgId);
-    final resolvedOrgId = orgId;
+    final organizationIds = <int>{
+      if (doctor.organisationId > 0) doctor.organisationId,
+      ...await doctorsRepo.getOrganizationIds(doctorId),
+    };
+    final workplaces = <_FavDoctorWorkplace>[];
+    for (final id in organizationIds) {
+      final organization = await orgsRepo.getModelById(id);
+      workplaces.add(
+        _FavDoctorWorkplace(organizationId: id, organization: organization),
+      );
+    }
+    if (workplaces.isEmpty) {
+      workplaces.add(const _FavDoctorWorkplace());
+    }
 
     if (!mounted) return;
     await showAppSheet<void>(
@@ -165,223 +201,276 @@ class _FavDoctorsScreenState extends ConsumerState<FavDoctorsScreen> {
           'categoryN',
           args: {'cat': doctor.category ?? 'C'},
         );
-        final city = org?.city ?? '—';
-        final orgName = org?.name ?? ctx.l10n.t('lpuNotSet');
-        final orgAddress = org?.address ?? '';
-
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            10,
-            16,
-            MediaQuery.of(ctx).padding.bottom + 12,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 38,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: AppColors.divider,
-                  borderRadius: BorderRadius.circular(2),
+        final detailWidth = (MediaQuery.of(ctx).size.width - 52) / 2;
+        return SingleChildScrollView(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              10,
+              16,
+              MediaQuery.of(ctx).padding.bottom + 12,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 38,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.divider,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.manrope(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => Navigator.pop(ctx),
-                    child: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryBg,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(
-                        Icons.close_rounded,
-                        color: AppColors.hintText,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              const Divider(height: 1, color: AppColors.divider),
-              const SizedBox(height: 12),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: Column(
+                Row(
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: _SheetField(
-                            label: ctx.l10n.t('fullName'),
-                            value: name,
-                          ),
+                    Expanded(
+                      child: Text(
+                        name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.manrope(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _SheetField(
-                            label: ctx.l10n.t('specialization'),
-                            value: specialty,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                    const SizedBox(height: 14),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: _SheetField(
-                            label: ctx.l10n.t('category'),
-                            value: category,
-                            isCategoryPill: true,
-                          ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => Navigator.pop(ctx),
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryBg,
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _SheetField(
-                            label: ctx.l10n.t('region'),
-                            value: city,
-                          ),
+                        child: const Icon(
+                          Icons.close_rounded,
+                          color: AppColors.hintText,
                         ),
-                      ],
+                      ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  ctx.l10n.t('workplace'),
-                  style: GoogleFonts.manrope(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primaryText,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Container(
-                decoration: BoxDecoration(
-                  color: AppColors.secondaryBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.divider),
-                ),
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: AppColors.iconBgBlue,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(
-                        Icons.local_hospital_rounded,
-                        color: AppColors.primary,
-                        size: 18,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
+                const SizedBox(height: 10),
+                const Divider(height: 1, color: AppColors.divider),
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Column(
+                    children: [
+                      Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            orgName,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.manrope(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
+                          Expanded(
+                            child: _SheetField(
+                              label: ctx.l10n.t('fullName'),
+                              value: name,
                             ),
                           ),
-                          if (orgAddress.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              orgAddress,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.manrope(
-                                fontSize: 12,
-                                color: AppColors.secondaryText,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _SheetField(
+                              label: ctx.l10n.t('specialization'),
+                              value: specialty,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: _SheetField(
+                              label: ctx.l10n.t('category'),
+                              value: category,
+                              isCategoryPill: true,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _SheetField(
+                              label: ctx.l10n.t('lastVisit'),
+                              value: doctor.lastVisitLabel ?? '—',
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_hasValue(doctor.phone) ||
+                          _hasValue(doctor.birthday) ||
+                          _hasValue(doctor.hobby) ||
+                          _hasValue(doctor.interests)) ...[
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 12,
+                          children: [
+                            if (_hasValue(doctor.phone))
+                              SizedBox(
+                                width: detailWidth,
+                                child: _SheetField(
+                                  label: ctx.l10n.t('phone'),
+                                  value: doctor.phone!.trim(),
+                                ),
+                              ),
+                            if (_hasValue(doctor.birthday))
+                              SizedBox(
+                                width: detailWidth,
+                                child: _SheetField(
+                                  label: ctx.l10n.t('birthDate'),
+                                  value: doctor.birthday!.trim(),
+                                ),
+                              ),
+                            if (_hasValue(doctor.hobby))
+                              SizedBox(
+                                width: detailWidth,
+                                child: _SheetField(
+                                  label: ctx.l10n.t('hobby'),
+                                  value: doctor.hobby!.trim(),
+                                ),
+                              ),
+                            if (_hasValue(doctor.interests))
+                              SizedBox(
+                                width: detailWidth,
+                                child: _SheetField(
+                                  label: ctx.l10n.t('interests'),
+                                  value: doctor.interests!.trim(),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    ctx.l10n.t('workplace'),
+                    style: GoogleFonts.manrope(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primaryText,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final workplace in workplaces) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.secondaryBg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.divider),
+                    ),
+                    padding: const EdgeInsets.all(10),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: AppColors.iconBgBlue,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.local_hospital_rounded,
+                            color: AppColors.primary,
+                            size: 18,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                workplace.organization?.name ??
+                                    ctx.l10n.t('lpuNotSet'),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.manrope(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (_hasValue(
+                                workplace.organization?.address,
+                              )) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  workplace.organization!.address,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.manrope(
+                                    fontSize: 12,
+                                    color: AppColors.secondaryText,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: 34,
+                          child: ElevatedButton(
+                            onPressed: workplace.organizationId == null
+                                ? null
+                                : () {
+                                    Navigator.pop(ctx);
+                                    _startVisitForDoctor(
+                                      doctor,
+                                      orgId: workplace.organizationId,
+                                      orgName: workplace.organization?.name,
+                                    );
+                                  },
+                            style: ElevatedButton.styleFrom(
+                              minimumSize: const Size(74, 34),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              textStyle: GoogleFonts.manrope(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
-                          ],
-                        ],
+                            child: Text(ctx.l10n.t('visit')),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(ctx.l10n.t('close')),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    SizedBox(
-                      height: 34,
+                    Expanded(
                       child: ElevatedButton(
                         onPressed: () {
                           Navigator.pop(ctx);
-                          _startVisitForDoctor(
-                            doctor,
-                            orgId: resolvedOrgId,
-                            orgName: orgName,
-                          );
+                          _removeFavorite(doctor);
                         },
                         style: ElevatedButton.styleFrom(
-                          minimumSize: const Size(74, 34),
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          textStyle: GoogleFonts.manrope(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          backgroundColor: AppColors.error,
                         ),
-                        child: Text(ctx.l10n.t('visit')),
+                        child: Text(ctx.l10n.t('delete')),
                       ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: Text(ctx.l10n.t('close')),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _removeFavorite(doctor);
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.error,
-                      ),
-                      child: Text(ctx.l10n.t('delete')),
-                    ),
-                  ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },

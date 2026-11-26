@@ -20,6 +20,7 @@ class PharmacyOrderDraftRepositoryImpl implements PharmacyOrderDraftRepository {
   @override
   Future<void> markSubmitted({
     required int localVisitId,
+    int? plannedVisitId,
     required PharmacyOrderSubmission submission,
     required PharmacyOrderPricingTerms pricingTerms,
     required int prepaymentPercent,
@@ -28,7 +29,6 @@ class PharmacyOrderDraftRepositoryImpl implements PharmacyOrderDraftRepository {
   }) async {
     await _db.markSynced([localVisitId]);
 
-    final plannedVisitId = _toInt(submission.request['visit_id']);
     if (plannedVisitId != null) {
       await _db.completePlannedVisitById(plannedVisitId);
     }
@@ -87,10 +87,5 @@ class PharmacyOrderDraftRepositoryImpl implements PharmacyOrderDraftRepository {
     if (failure.isPermanent) {
       await _db.markVisitPushFailedPermanently(localVisitId);
     }
-  }
-
-  static int? _toInt(Object? value) {
-    if (value is num) return value.toInt();
-    return int.tryParse('$value');
   }
 }

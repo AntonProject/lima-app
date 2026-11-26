@@ -42,6 +42,7 @@ class _VisitsHubScreenState extends ConsumerState<VisitsHubScreen> {
   String? _lastResetToken;
   StreamSubscription<SyncDataChange>? _dbChangesSub;
   final TextEditingController _searchCtrl = TextEditingController();
+  bool _lpuCorrectionScheduled = false;
 
   @override
   void initState() {
@@ -84,6 +85,7 @@ class _VisitsHubScreenState extends ConsumerState<VisitsHubScreen> {
   void _handleHorizontalSwipe(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0;
     if (velocity.abs() < 150) return;
+    if (ref.read(lpuAccessProvider).asData?.value == false) return;
     final isLpu = ref.read(visitsHubViewModelProvider).isLpu;
     if (velocity < 0 && isLpu) {
       ref.read(visitsHubViewModelProvider.notifier).setTab(false);
@@ -97,6 +99,7 @@ class _VisitsHubScreenState extends ConsumerState<VisitsHubScreen> {
   }
 
   void _onTabChange(bool isLpu) {
+    if (isLpu && ref.read(lpuAccessProvider).asData?.value == false) return;
     ref.read(visitsHubViewModelProvider.notifier).setTab(isLpu);
   }
 
@@ -163,6 +166,18 @@ class _VisitsHubScreenState extends ConsumerState<VisitsHubScreen> {
   @override
   Widget build(BuildContext context) {
     final hubState = ref.watch(visitsHubViewModelProvider);
+    final lpuAccessEnabled =
+        ref.watch(lpuAccessProvider).asData?.value != false;
+    final isLpu = lpuAccessEnabled && hubState.isLpu;
+    if (!lpuAccessEnabled && hubState.isLpu && !_lpuCorrectionScheduled) {
+      _lpuCorrectionScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _lpuCorrectionScheduled = false;
+        if (mounted && ref.read(lpuAccessProvider).asData?.value == false) {
+          ref.read(visitsHubViewModelProvider.notifier).setTab(false);
+        }
+      });
+    }
     return Scaffold(
       backgroundColor: AppColors.primaryBg,
       body: Stack(
@@ -197,7 +212,8 @@ class _VisitsHubScreenState extends ConsumerState<VisitsHubScreen> {
                       ),
                       const SizedBox(height: 12),
                       _SegmentedTypeSelector(
-                        isLpu: hubState.isLpu,
+                        isLpu: isLpu,
+                        showLpu: lpuAccessEnabled,
                         onChanged: _onTabChange,
                       ),
                       const SizedBox(height: 12),
@@ -210,7 +226,7 @@ class _VisitsHubScreenState extends ConsumerState<VisitsHubScreen> {
                                 controller: _searchCtrl,
                                 onChanged: _onQueryChange,
                                 decoration: InputDecoration(
-                                  hintText: hubState.isLpu
+                                  hintText: isLpu
                                       ? context.l10n.t('searchLpu')
                                       : context.l10n.t('searchPharmacy'),
                                   prefixIcon: const Icon(
@@ -240,7 +256,7 @@ class _VisitsHubScreenState extends ConsumerState<VisitsHubScreen> {
                               pressedScale: 0.92,
                               onTap: () async {
                                 final created = await context.push<bool>(
-                                  hubState.isLpu
+                                  isLpu
                                       ? '/visits/lpu/add'
                                       : '/visits/pharmacy/add',
                                 );
@@ -331,12 +347,12 @@ class _VisitsHubScreenState extends ConsumerState<VisitsHubScreen> {
                             return OrgCard(
                               name: org.name,
                               address: org.address,
-                              isPharmacy: !hubState.isLpu,
+                              isPharmacy: !isLpu,
                               distanceMeters: hubState.nearbyMode
                                   ? hubState.nearbyDistances[org.id]
                                   : null,
                               onTap: () {
-                                if (hubState.isLpu) {
+                                if (isLpu) {
                                   context.push(
                                     Uri(
                                       path: '/visits/lpu/detail/${org.id}',

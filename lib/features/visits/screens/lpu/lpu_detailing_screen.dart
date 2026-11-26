@@ -56,8 +56,9 @@ class _LpuDetailingScreenState extends ConsumerState<LpuDetailingScreen> {
 
   List<Doctor> get _doctors => _detailState.doctors;
   List<Drug> get _filtered => _detailState.filteredDrugs;
-  Map<String, DrugStatus> get _statuses => _detailState.statuses;
+  Map<String, LpuDrugStatusSelection> get _statuses => _detailState.statuses;
   bool get _actionLocked => _detailState.isActionLocked;
+  final Map<int, Set<int>> _viewedDocumentIdsByDrug = {};
 
   List<int> get _allDoctorIds {
     if (widget.doctorIds != null && widget.doctorIds!.isNotEmpty) {
@@ -111,26 +112,28 @@ class _LpuDetailingScreenState extends ConsumerState<LpuDetailingScreen> {
         final meta = _drugByName(name);
         final dbRow = _detailState.drugByName[name.toLowerCase()];
         final drugId = dbRow?.id;
-        final status = _statuses[name];
-        // status_id (server-confirmed): 4=ознакомлен/выписывает,
-        // 5=ознакомлен/не выписывает, 6=не знаком, 2=просто ознакомлен.
+        final selection = _statuses[name]!;
+        final status = selection.status;
+        // Status IDs match the web; "other" is null and becomes 6 when the
+        // completion mapper serializes the web's default for selected rows.
         final statusId = switch (status) {
           DrugStatus.familiarPrescribes => 4,
           DrugStatus.familiarNotPrescribes => 5,
           DrugStatus.unfamiliar => 6,
-          DrugStatus.other => 2,
-          _ => 2,
+          DrugStatus.other => null,
         };
         final statusCode = switch (status) {
           DrugStatus.familiarPrescribes => 'familiar_prescribes',
           DrugStatus.familiarNotPrescribes => 'familiar_not_prescribes',
           DrugStatus.unfamiliar => 'not_familiar',
           DrugStatus.other => 'other',
-          _ => '',
         };
         return LpuPresentationRecord(
           drugId: drugId,
           statusId: statusId,
+          ball: selection.ball,
+          comment: selection.comment,
+          documentIds: _viewedDocumentIdsByDrug[drugId]?.toList() ?? const [],
           drugName: name,
           manufacturer: meta?.manufacturer ?? '',
           status: statusCode,
@@ -179,8 +182,8 @@ class _LpuDetailingScreenState extends ConsumerState<LpuDetailingScreen> {
         final positive = _statuses.values
             .where(
               (status) =>
-                  status == DrugStatus.familiarPrescribes ||
-                  status == DrugStatus.familiarNotPrescribes,
+                  status.status == DrugStatus.familiarPrescribes ||
+                  status.status == DrugStatus.familiarNotPrescribes,
             )
             .length;
         final rating = _statuses.isEmpty
@@ -249,7 +252,7 @@ class _LpuDetailingScreenState extends ConsumerState<LpuDetailingScreen> {
         selectedDrugs: selectedDrugs,
         firstStatus: selectedDrugs.isEmpty
             ? null
-            : _statuses[selectedDrugs.first],
+            : _statuses[selectedDrugs.first]?.status,
       ),
     );
   }
@@ -269,6 +272,34 @@ class _LpuDetailingScreenState extends ConsumerState<LpuDetailingScreen> {
     ref
         .read(lpuDetailingViewModelProvider(widget.orgId).notifier)
         .setStatus(drugName, status);
+  }
+
+  Future<void> _openDrugMaterials(int drugId) async {
+    final viewed = await context.push<List<int>>(
+      '/knowledge/drug/$drugId/materials',
+      extra: true,
+    );
+    if (!mounted || viewed == null || viewed.isEmpty) return;
+    _viewedDocumentIdsByDrug.update(
+      drugId,
+      (existing) => {...existing, ...viewed},
+      ifAbsent: () => viewed.toSet(),
+    );
+    Drug? drug;
+    for (final candidate in _detailState.drugByName.values) {
+      if (candidate.id == drugId) {
+        drug = candidate;
+        break;
+      }
+    }
+    if (drug != null && !_statuses.containsKey(drug.name)) {
+      ref
+          .read(lpuDetailingViewModelProvider(widget.orgId).notifier)
+          .setStatus(
+            drug.name,
+            const LpuDrugStatusSelection(status: DrugStatus.unfamiliar),
+          );
+    }
   }
 
   void _goBack() {
@@ -307,8 +338,7 @@ class _LpuDetailingScreenState extends ConsumerState<LpuDetailingScreen> {
               .read(lpuDetailingViewModelProvider(widget.orgId).notifier)
               .setQuery(query),
           onStatusTap: _showDrugStatus,
-          onMaterialsTap: (drugId) =>
-              context.push('/knowledge/drug/$drugId/materials'),
+          onMaterialsTap: _openDrugMaterials,
         ),
         bottomNavigationBar: Container(
           color: AppColors.secondaryBg,

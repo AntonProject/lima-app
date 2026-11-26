@@ -18,9 +18,13 @@ class RecentVisitMapper {
       final created = _safeString(
         row['created_at'] ?? row['visit_date'] ?? row['date'],
       );
+      final organizationId = _safeString(
+        row['org_id'] ?? row['organization_id'],
+        fallback: 'unknown-org',
+      );
       final key = remoteId.isNotEmpty
           ? '${remoteId}_$type'
-          : '${type}_$created';
+          : '${type}_${organizationId}_$created';
       final previous = dedup[key];
       if (previous == null ||
           _parseDate(created).isAfter(

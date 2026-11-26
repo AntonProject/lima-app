@@ -14,6 +14,8 @@ abstract interface class DoctorsDirectoryRepository {
 
   Future<int?> getPrimaryOrgId(int doctorId);
 
+  Future<List<int>> getOrganizationIds(int doctorId);
+
   Future<Map<int, int>> getVisitCountsByDoctorIds(List<int> doctorIds);
 
   Future<List<Doctor>> getByOrganizationRemoteModels(int orgId);

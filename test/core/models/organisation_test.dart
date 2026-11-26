@@ -168,25 +168,43 @@ void main() {
       );
     });
 
-    test('worksWithUs is based on med_rep_id, not visit history', () {
-      final assigned = Organisation.fromJson({
-        'id': 19,
-        'med_rep_id': 73,
-        'visited': 1,
-        'raw_json': '{"med_rep_id":73,"visited":true}',
-      });
-      final unassigned = Organisation.fromJson({
-        'id': 4238,
-        'med_rep_id': null,
-        'visited': 0,
-        'raw_json': '{"med_rep_id":null,"visited":false}',
-      });
+    test(
+      'worksWithUs follows web visited status before assignment fallback',
+      () {
+        final assignedButNotVisited = Organisation.fromJson({
+          'id': 19,
+          'med_rep_id': 73,
+          'visited': 0,
+        });
+        final visitedButUnassigned = Organisation.fromJson({
+          'id': 4238,
+          'med_rep_id': null,
+          'visited': 1,
+          'raw_json': '{"med_rep_id":null,"visited":true}',
+        });
 
-      expect(assigned.worksWithUs, true);
-      expect(unassigned.worksWithUs, false);
+        expect(assignedButNotVisited.worksWithUs, false);
+        expect(visitedButUnassigned.worksWithUs, true);
+        expect(
+          Organisation.fromJson({
+            'id': 20,
+            'med_rep_id': 73,
+            'raw_json': '{"visited":false}',
+          }).worksWithUs,
+          false,
+        );
+        expect(Organisation.fromJson({'id': 1}).worksWithUs, isNull);
+      },
+    );
+
+    test('worksWithUs falls back to assignment for legacy cache rows', () {
       expect(
-        Organisation.fromJson({'id': 1, 'visited': 1}).worksWithUs,
-        isNull,
+        Organisation.fromJson({
+          'id': 1,
+          'med_rep_id': 73,
+          'raw_json': '{"med_rep_id":73}',
+        }).worksWithUs,
+        true,
       );
     });
 

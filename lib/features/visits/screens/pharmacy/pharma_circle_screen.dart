@@ -36,6 +36,7 @@ class PharmaCircleScreen extends ConsumerStatefulWidget {
 
 class _PharmaCircleScreenState extends ConsumerState<PharmaCircleScreen> {
   bool _actionLocked = false;
+  final DateTime _startedAt = DateTime.now();
 
   @override
   void initState() {

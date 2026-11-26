@@ -98,10 +98,11 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     final filter = ref.read(historyViewModelProvider).filter;
     var list = _records.where((visit) {
       if (_orgIdFilter != null && visit.orgId != _orgIdFilter) return false;
-      if (filter.filterIndex == 1) return visit.type == 'lpu';
-      if (filter.filterIndex == 2) return visit.type == 'pharmacy';
-      if (filter.filterIndex == 3) return visit.type == 'stock';
-      return true;
+      return matchesHistoryVisitTypeFilter(
+        visit,
+        filter.filterIndex,
+        includeStockWithPharmacyHistory: _orgIdFilter != null,
+      );
     });
 
     if (filter.todayOnly) {
@@ -169,6 +170,13 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(historyViewModelProvider, (previous, next) {
+      if (_routeParamsApplied && !_didAutoOpen && next.records.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _tryAutoOpenVisit();
+        });
+      }
+    });
     ref.watch(historyViewModelProvider);
     final historyState = ref.read(historyViewModelProvider);
     final filterState = historyState.filter;
@@ -318,7 +326,37 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
             ),
           ),
           Expanded(
-            child: filtered.isEmpty
+            child: historyState.isLoading && historyState.records.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : historyState.error != null && filtered.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          size: 48,
+                          color: AppColors.hintText,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          context.l10n.t('failedToLoad'),
+                          style: GoogleFonts.manrope(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.secondaryText,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => ref
+                              .read(historyViewModelProvider.notifier)
+                              .load(),
+                          child: Text(context.l10n.t('retry')),
+                        ),
+                      ],
+                    ),
+                  )
+                : filtered.isEmpty
                 ? Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -659,13 +697,14 @@ class _VisitItem extends StatelessWidget {
                                       color: Color(0xFF6AAE87),
                                     ),
                                   ),
-                                  TextSpan(
-                                    text:
-                                        ' (${context.l10n.t('participantsN', args: {'count': '${visit.participantsCount}'})})',
-                                    style: const TextStyle(
-                                      color: Color(0xFF8390A3),
+                                  if (visit.participantsCount > 0)
+                                    TextSpan(
+                                      text:
+                                          ' (${context.l10n.t('participantsN', args: {'count': '${visit.participantsCount}'})})',
+                                      style: const TextStyle(
+                                        color: Color(0xFF8390A3),
+                                      ),
                                     ),
-                                  ),
                                 ],
                               ),
                             ),

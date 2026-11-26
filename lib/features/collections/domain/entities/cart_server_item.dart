@@ -1,4 +1,5 @@
 class CartServerItem {
+  final int? cartItemId;
   final int drugId;
   final String name;
   final String manufacturer;
@@ -14,12 +15,16 @@ class CartServerItem {
   final int? prepaymentPercent;
   final int? buyerType;
   final int? contractId;
+  final int? marginId;
+  final int? paymentVariantId;
+  final int? marginPercent;
   final int? currentStockId;
   final int? bindingDrugId;
   final String? imageUrl;
   final int? plannedVisitId;
 
   const CartServerItem({
+    this.cartItemId,
     required this.drugId,
     required this.name,
     required this.manufacturer,
@@ -35,6 +40,9 @@ class CartServerItem {
     this.prepaymentPercent,
     this.buyerType,
     this.contractId,
+    this.marginId,
+    this.paymentVariantId,
+    this.marginPercent,
     this.currentStockId,
     this.bindingDrugId,
     this.imageUrl,
@@ -44,6 +52,7 @@ class CartServerItem {
   factory CartServerItem.fromMap(Map<String, dynamic> json) {
     final isWholesaler = _toBool(json['is_wholesaler']);
     return CartServerItem(
+      cartItemId: _toInt(json['cart_item_id'] ?? json['id']),
       drugId: _toInt(json['drug_id']) ?? 0,
       name: json['name']?.toString() ?? '',
       manufacturer: json['manufacturer']?.toString() ?? '',
@@ -62,6 +71,9 @@ class CartServerItem {
           _toInt(json['buyer_type']) ??
           (isWholesaler == null ? null : (isWholesaler ? 1 : 0)),
       contractId: _toInt(json['contract_id']),
+      marginId: _toInt(json['margin_id']),
+      paymentVariantId: _toInt(json['payment_variant_id']),
+      marginPercent: _toInt(json['margin_percent']),
       currentStockId: _toInt(json['current_stock_id']),
       bindingDrugId: _toInt(json['binding_drug_id']),
       imageUrl: json['image_url']?.toString(),
@@ -70,6 +82,7 @@ class CartServerItem {
   }
 
   Map<String, dynamic> toMap() => {
+    if (cartItemId != null) 'cart_item_id': cartItemId,
     'drug_id': drugId,
     'name': name,
     'manufacturer': manufacturer,
@@ -85,6 +98,9 @@ class CartServerItem {
     if (prepaymentPercent != null) 'prepayment_percent': prepaymentPercent,
     if (buyerType != null) 'buyer_type': buyerType,
     if (contractId != null) 'contract_id': contractId,
+    if (marginId != null) 'margin_id': marginId,
+    if (paymentVariantId != null) 'payment_variant_id': paymentVariantId,
+    if (marginPercent != null) 'margin_percent': marginPercent,
     if (currentStockId != null) 'current_stock_id': currentStockId,
     if (bindingDrugId != null) 'binding_drug_id': bindingDrugId,
     if (imageUrl != null) 'image_url': imageUrl,

@@ -5,6 +5,7 @@ abstract interface class PharmacyOrderDraftRepository {
 
   Future<void> markSubmitted({
     required int localVisitId,
+    int? plannedVisitId,
     required PharmacyOrderSubmission submission,
     required PharmacyOrderPricingTerms pricingTerms,
     required int prepaymentPercent,

@@ -6,6 +6,20 @@ import 'package:image/image.dart' as img;
 import 'package:lima/core/services/specification_export_service.dart';
 
 void main() {
+  test('uses the historical visit date for local specification fallback', () {
+    expect(
+      SpecificationExportService.dateFromHistory('17.09.2026'),
+      DateTime(2026, 9, 17),
+    );
+    expect(
+      SpecificationExportService.dateFromHistory(
+        'unavailable',
+        fallback: DateTime(2026, 11, 25),
+      ),
+      DateTime(2026, 11, 25),
+    );
+  });
+
   test('derives base price without applying markup and VAT twice', () {
     final basePrice = SpecificationExportService.basePriceFromGross(
       grossPrice: 120000,

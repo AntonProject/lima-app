@@ -1,5 +1,29 @@
 # Бронь из ЛПУ: TODO
 
+## Актуальный статус · 2026-11-26
+
+Локальная реализация условий брони закрыта: typed `/Markups/short`, флаг
+предоплаты и договоры по ИНН проходят через аптечный, прямой ЛПУ, history,
+cart и offline draft пути. Повтор цены исправлен: checkout получает server
+preview и отправляет рассчитанные строки; retry сохраняет `contract_id` в обоих pricing/add запросах. Есть API/parser/view-model и offline
+cache регрессии; текущий полный suite — 243/243, `flutter analyze --no-pub`
+чистый.
+
+Открыты финальные dev/device проверки: выключенный и отсутствующий feature
+flag, пустые/реальные договоры на SIRIUS ЛПУ, согласованная цена в UI и полный
+ответ `/Visits/add`. На iPhone 16 Simulator (iOS 26.5) ad-hoc build запущен,
+авторизация восстановлена; price preview/checkout проверены на TESTIUS: сумма
+67 200 UZS совпала в строке, итого и успешно отправленном заказе №105914.
+Условия 100%/розница, договоров для этого профиля нет. Seller SIRIUS отдельно расследуется в
+[`PARITY_FIX_BACKLOG.md`](../PARITY_FIX_BACKLOG.md): мобильный запрос не
+передаёт имя продавца, спецификацию формирует сервер. Новый заказ создавать
+только в корректном тестовом профиле; текущий профиль не подтверждает SIRIUS seller.
+
+Геофлаг аптеки теперь кешируется в `sync_meta`: при online ошибке/отсутствии
+значения используется последний подтверждённый флаг, а если его нет —
+web-совместимый default `required`. Offline-заказ остаётся локальным draft без
+блокировки; надо отдельно подтвердить, относится ли этот pharmacy-флаг к LPU.
+
 Дата сверки: 2026-08-17
 Источник требований: `TZ_lpu_booking_mobile.md`
 Проверено на: `https://dev.lima.uz/api`
@@ -12,7 +36,7 @@
 - [x] `GET /api/Stock/price-list` возвращает складские позиции, binding ID, остатки, цены и фото.
 - [x] `POST /api/Pricing/calculate` рассчитывает цены.
 - [x] `POST /api/Visits/add` принимает заказный визит.
-- [x] В текущем мобильном коде `drug_id` уже строится из binding ID (`drug.id`), а не из dictionary `drug.drug_id`.
+- [x] Хранить ID привязки и справочный ID отдельно: `/Visits/add` отправляет `drug.id`, `/pricing/calculate` — `drug.drug_id`, как в опубликованном вебе.
 - [x] В pricing request поле `income_detail_id` заполняется значением `income_detailing_id` из price-list.
 
 Фактические особенности dev:

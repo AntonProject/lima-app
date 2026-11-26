@@ -82,4 +82,41 @@ void main() {
     expect(merged['margin_id'], 8);
     expect(merged['margin_percent'], 0);
   });
+
+  test('keeps a historical source visit distinct from a planned visit', () {
+    const line = PharmacyOrderLine(
+      incomeDetailingId: 2108,
+      drugId: 132,
+      drugName: 'Test drug',
+      quantity: 1,
+      salePrice: 100,
+      salePriceWithoutNds: 89.29,
+    );
+    final row = PharmacyOrderDraftMapper.toLocalVisitRow(
+      PharmacyOrderDraft(
+        sourceVisitId: 105277,
+        organizationId: 458,
+        organizationName: 'Pharmacy',
+        orderUserId: 7,
+        createdAt: DateTime.utc(2026, 11, 25),
+        comment: '',
+        prepaymentPercent: 50,
+        buyerType: 0,
+        isWholesaler: false,
+        pricingTerms: const PharmacyOrderPricingTerms(
+          paymentVariantId: 1,
+          marginId: 22,
+          prepaymentPercent: 50,
+          isWholesaler: false,
+        ),
+        lines: const [line],
+      ),
+    );
+    final payload = jsonDecode(row['raw_json'] as String) as Map;
+
+    expect(row['remote_id'], 105277);
+    expect(payload['visit_id'], 105277);
+    expect(payload['source_visit_id'], 105277);
+    expect(payload['planned_visit_id'], isNull);
+  });
 }

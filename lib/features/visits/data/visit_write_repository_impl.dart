@@ -67,6 +67,15 @@ class VisitWriteRepositoryImpl implements VisitWriteRepository {
 
     try {
       final pushResult = await _api.pushUnsyncedVisitDebug(visit);
+      if (pushResult['ok'] != true ||
+          _responseExplicitlyRejects(pushResult['response'])) {
+        final request = pushResult['request'];
+        throw RemotePushException(
+          message: 'Visit push was rejected by the server',
+          request: request is Map ? Map<String, dynamic>.from(request) : null,
+          response: _responseMap(pushResult['response']),
+        );
+      }
       final response = pushResult['response'];
       final remoteId = _extractRemoteId(response) ?? draft.plannedVisitId;
       await _db.markSynced([localId]);
@@ -99,16 +108,23 @@ class VisitWriteRepositoryImpl implements VisitWriteRepository {
         remoteError: null,
       );
     } catch (error) {
+      final request = error is RemotePushException ? error.request : null;
+      final response = error is RemotePushException
+          ? error.response
+          : {'error': '$error'};
       await _db.setVisitPushPayload(
         visitId: localId,
-        responseJson: jsonEncode({'error': '$error'}),
+        requestJson: request == null ? null : jsonEncode(request),
+        responseJson: jsonEncode(response),
       );
       return VisitWriteResult(
         localId: localId,
         remoteId: draft.plannedVisitId,
         remoteAccepted: false,
         queuedForSync: true,
-        remoteError: '$error',
+        remoteError: error is RemotePushException
+            ? error.displayMessage
+            : '$error',
       );
     }
   }
@@ -149,6 +165,36 @@ class VisitWriteRepositoryImpl implements VisitWriteRepository {
       localVisitId: localId,
       rawJson: jsonEncode(merged),
     );
+  }
+
+  static bool _responseExplicitlyRejects(dynamic value) {
+    final map = _responseMap(value);
+    for (final key in const ['ok', 'success', 'accepted', 'is_success']) {
+      final status = map[key];
+      if (status == false || status == 0) return true;
+      if (status is String &&
+          (status.trim().toLowerCase() == 'false' || status.trim() == '0')) {
+        return true;
+      }
+    }
+    for (final key in const ['data', 'result']) {
+      final nested = map[key];
+      if (nested is Map && _responseExplicitlyRejects(nested)) return true;
+    }
+    return false;
+  }
+
+  static Map<String, dynamic> _responseMap(dynamic value) {
+    if (value is Map) return Map<String, dynamic>.from(value);
+    if (value is String) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {
+        // Non-JSON response bodies carry no explicit success flag.
+      }
+    }
+    return const <String, dynamic>{};
   }
 
   static int? _extractRemoteId(dynamic response) {
