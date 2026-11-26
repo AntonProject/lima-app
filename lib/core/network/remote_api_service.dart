@@ -3022,6 +3022,7 @@ class RemoteApiService {
   }) async {
     // The order catalogue is rebuilt from this response, so a server-side page
     // limit would quietly drop drugs from бронь — ask for the full list.
+    final search = query?.trim();
     final rows = await _getListAnyWithQuery(
       [
         '/stock/price-list',
@@ -3032,8 +3033,7 @@ class RemoteApiService {
       queryParameters: {
         '_no_limit': true,
         'org_id': ?organizationId,
-        if (query?.trim() case final search? when search.isNotEmpty)
-          'q': search,
+        'q': ?(search == null || search.isEmpty ? null : search),
       },
     );
 
