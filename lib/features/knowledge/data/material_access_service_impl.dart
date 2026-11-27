@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 // dart:io provides without a platform channel.
 
 import '../../../core/models/models.dart';
+import '../../../core/utils/material_extension.dart';
 import '../../../core/network/api_client.dart';
 import '../domain/services/material_access_service.dart';
 
@@ -20,16 +21,27 @@ class MaterialAccessServiceImpl implements MaterialAccessService {
     required String cacheName,
     bool forceRefresh = false,
   }) async {
+    final rawPath = material.url;
+    final extension = materialExtension(
+      material.fileName,
+      rawPath,
+      material.fileType,
+    );
     final cached = material.cachedPath ?? '';
-    if (!forceRefresh && cached.isNotEmpty && await _hasContent(File(cached))) {
+    // Older offline caches saved every file as `.pdf`; a video under that
+    // name never plays, so such a copy is downloaded again.
+    final cachedMatches =
+        extension == 'bin' || extensionOfPath(cached) == extension;
+    if (!forceRefresh &&
+        cached.isNotEmpty &&
+        cachedMatches &&
+        await _hasContent(File(cached))) {
       return cached;
     }
 
-    final rawPath = material.url;
     if (rawPath.isEmpty) throw StateError('Material URL is empty');
     final directory = Directory.systemTemp;
     if (!await directory.exists()) await directory.create(recursive: true);
-    final extension = _extension(material.fileName, rawPath, material.fileType);
     final refreshSuffix = forceRefresh
         ? '_refresh_${DateTime.now().microsecondsSinceEpoch}'
         : '';
@@ -76,42 +88,5 @@ class MaterialAccessServiceImpl implements MaterialAccessService {
     if (rawPath.startsWith('/api/')) return '$origin$rawPath';
     if (rawPath.startsWith('/')) return '$origin/api$rawPath';
     return '$origin/api/$rawPath';
-  }
-
-  static String _extension(String? fileName, String url, String fileType) {
-    final named = (fileName ?? '').split('.').last.toLowerCase();
-    if (named.isNotEmpty && named != fileName) return _safeExtension(named);
-    final normalizedType = fileType.trim().toLowerCase();
-    if (normalizedType.contains('mp4') ||
-        normalizedType == 'video' ||
-        normalizedType.contains('video') ||
-        normalizedType.contains('видео')) {
-      return 'mp4';
-    }
-    if (normalizedType.contains('pdf')) return 'pdf';
-    final fromUrl = url.split('?').first.split('.').last.toLowerCase();
-    if ({
-      'mp4',
-      'mov',
-      'avi',
-      'mkv',
-      'webm',
-      'm4v',
-      'jpg',
-      'jpeg',
-      'png',
-      'gif',
-      'webp',
-      'bmp',
-      'pdf',
-    }.contains(fromUrl)) {
-      return fromUrl;
-    }
-    return 'bin';
-  }
-
-  static String _safeExtension(String value) {
-    final normalized = value.replaceAll(RegExp(r'[^a-z0-9]'), '');
-    return normalized.isEmpty ? 'bin' : normalized;
   }
 }

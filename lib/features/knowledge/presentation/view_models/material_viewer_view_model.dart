@@ -116,6 +116,15 @@ class MaterialViewerViewModel extends StateNotifier<MaterialViewerViewState> {
     state = state.copyWith(failed: Set.unmodifiable(failed));
   }
 
+  /// Drops the local copy so the next [ensureLocal] downloads a fresh one,
+  /// without showing the error state in between.
+  void discardLocal(int index) {
+    if (!mounted) return;
+    _forceRefresh.add(index);
+    final paths = {...state.localPaths}..remove(index);
+    state = state.copyWith(localPaths: Map.unmodifiable(paths));
+  }
+
   void markFailed(int index) {
     if (!mounted) return;
     final downloading = {...state.downloading}..remove(index);
@@ -161,7 +170,7 @@ class MaterialViewerViewModel extends StateNotifier<MaterialViewerViewState> {
         forceRefresh: forceRefresh,
       );
       if (!mounted) return path;
-      if (forceRefresh) {
+      if (forceRefresh || path != state.materials[index].cachedPath) {
         try {
           await _repository.updateMaterialCachedPath(
             state.materials[index].id,

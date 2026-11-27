@@ -1,8 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:lima/core/db/local_database.dart';
+import 'package:lima/core/utils/material_extension.dart';
 import 'package:lima/core/utils/swallowed.dart';
 
 /// Downloads drug material files to local storage so they are available offline.
@@ -40,7 +44,12 @@ class MaterialCacheService {
           ? rawUrl
           : _resolveApiUrl(rawUrl);
 
-      final fileName = _safeFileName(id, rawUrl);
+      final fileName = materialCacheFileName(
+        id,
+        rawUrl,
+        fileType: row['file_type']?.toString(),
+        rawJson: row['raw_json']?.toString(),
+      );
       final file = File('${dir.path}/$fileName');
 
       // Skip if already downloaded (e.g. cached_path was cleared but file exists)
@@ -139,11 +148,26 @@ class MaterialCacheService {
     return dir;
   }
 
-  static String _safeFileName(int id, String url) {
-    final ext = url.contains('.')
-        ? '.${url.split('.').last.split('?').first}'
-        : '.pdf';
-    return 'material_$id$ext';
+  /// The extension decides how the file opens: a player refuses a video saved
+  /// as `.pdf`. Download URLs like `/files/download/<uid>` carry none, so it
+  /// comes from the material's file name or type.
+  @visibleForTesting
+  static String materialCacheFileName(
+    int id,
+    String url, {
+    String? fileType,
+    String? rawJson,
+  }) {
+    String? fileName;
+    if (rawJson != null && rawJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawJson);
+        if (decoded is Map) fileName = decoded['file_name']?.toString();
+      } catch (_) {
+        // Metadata is optional; the type and URL still give an extension.
+      }
+    }
+    return 'material_$id.${materialExtension(fileName, url, fileType ?? '')}';
   }
 
   static String _imageExtension(String url) {
