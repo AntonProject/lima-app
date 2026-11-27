@@ -10,10 +10,12 @@ import 'package:lima/core/models/models.dart';
 import 'package:lima/core/theme/app_theme.dart';
 import 'package:lima/core/utils/swallowed.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:pdfx/pdfx.dart';
 import 'package:share_plus/share_plus.dart';
 import '../providers/material_viewer_provider.dart';
 import '../presentation/view_models/material_viewer_view_model.dart';
 import 'package:video_player/video_player.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 // ── File type helpers ──────────────────────────────────────────────────────
 
@@ -89,6 +91,11 @@ class MaterialViewerScreen extends ConsumerStatefulWidget {
 class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
   final _pageController = PageController();
   final _videoControllers = <int, VideoPlayerController>{};
+  final _pdfControllers = <int, PdfControllerPinch>{};
+  final _documentControllers = <int, WebViewController>{};
+  // One silent re-download per material before the error is shown: a stale
+  // or broken local copy is the usual reason a file does not open.
+  final Set<int> _autoRetried = {};
   bool _initialPageApplied = false;
   bool _isExporting = false;
   final Map<int, int> _videoRetryAttempts = {};
@@ -133,6 +140,9 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
     for (final c in _videoControllers.values) {
       c.dispose();
     }
+    for (final c in _pdfControllers.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -152,14 +162,94 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
     return 'lima_${purpose}_${widget.drugId}_${documentId}_${hash.toRadixString(16)}_r$attempt';
   }
 
+  final Set<int> _preparing = {};
+
   Future<void> _prepare(int index) async {
-    if (index >= _viewState.materials.length) return;
+    if (index >= _viewState.materials.length || !_preparing.add(index)) return;
+    try {
+      await _prepareOnce(index);
+    } finally {
+      _preparing.remove(index);
+    }
+  }
+
+  Future<void> _prepareOnce(int index) async {
     final type = _typeAt(index);
 
-    if (type == _MediaType.image) {
-      await _downloadToLocal(index);
-    } else if (type == _MediaType.video) {
-      await _initVideo(index);
+    switch (type) {
+      case _MediaType.image:
+        await _downloadToLocal(index);
+      case _MediaType.video:
+        await _initVideo(index);
+      case _MediaType.pdf:
+        await _initPdf(index);
+      case _MediaType.document:
+        // iOS renders Office and iWork files in a web view; Android has no
+        // built-in renderer, so there the file opens in an installed app.
+        if (Platform.isIOS) await _initDocument(index);
+    }
+  }
+
+  /// Re-downloads once and tries again; shows the error on a second failure.
+  Future<void> _retryOnceOrFail(
+    int index,
+    Future<void> Function() again,
+  ) async {
+    if (!mounted) return;
+    if (_autoRetried.add(index)) {
+      _viewModel.discardLocal(index);
+      await again();
+      return;
+    }
+    _viewModel.markFailed(index);
+  }
+
+  Future<void> _initPdf(int index) async {
+    if (_pdfControllers.containsKey(index)) return;
+    final savePath = await _viewModel.ensureLocal(
+      index,
+      cacheName: _cacheKey(
+        'pdf',
+        index,
+        attempt: _autoRetried.contains(index) ? 1 : 0,
+      ),
+    );
+    if (savePath == null || !mounted) return;
+    try {
+      final document = await PdfDocument.openFile(savePath);
+      if (!mounted) {
+        await document.close();
+        return;
+      }
+      _markDocumentViewed(index);
+      setState(() {
+        _pdfControllers[index] = PdfControllerPinch(
+          document: Future.value(document),
+        );
+      });
+    } catch (error) {
+      logSwallowed(error, 'MaterialViewerScreen.initPdf');
+      await _retryOnceOrFail(index, () => _initPdf(index));
+    }
+  }
+
+  Future<void> _initDocument(int index) async {
+    if (_documentControllers.containsKey(index)) return;
+    final savePath = await _viewModel.ensureLocal(
+      index,
+      cacheName: _cacheKey('doc', index),
+    );
+    if (savePath == null || !mounted) return;
+    try {
+      final controller = WebViewController()
+        ..setBackgroundColor(const Color(0xFF0B0E17));
+      await controller.loadFile(savePath);
+      if (!mounted) return;
+      _markDocumentViewed(index);
+      setState(() => _documentControllers[index] = controller);
+    } catch (error) {
+      logSwallowed(error, 'MaterialViewerScreen.initDocument');
+      await _retryOnceOrFail(index, () => _initDocument(index));
     }
   }
 
@@ -183,8 +273,8 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
     );
     if (savePath == null) return;
 
+    final controller = VideoPlayerController.file(File(savePath));
     try {
-      final controller = VideoPlayerController.file(File(savePath));
       await controller.initialize();
       _markDocumentViewed(index);
       if (!mounted) {
@@ -194,12 +284,13 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
       setState(() => _videoControllers[index] = controller);
     } catch (error) {
       logSwallowed(error, 'MaterialViewerScreen.initVideo');
+      controller.dispose();
       _videoRetryAttempts.update(
         index,
         (attempt) => attempt + 1,
         ifAbsent: () => 1,
       );
-      _viewModel.markFailed(index);
+      await _retryOnceOrFail(index, () => _initVideo(index));
     }
   }
 
@@ -522,8 +613,37 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
         );
 
       case _MediaType.pdf:
+        if (isLoading) return _loadingPlaceholder(context.l10n.t('loadingDoc'));
+        if (hasErr) return _errorPlaceholder(index);
+        final pdf = _pdfControllers[index];
+        if (pdf == null) {
+          return _loadingPlaceholder(context.l10n.t('loadingDoc'));
+        }
+        return Stack(
+          children: [
+            PdfViewPinch(
+              controller: pdf,
+              backgroundDecoration: const BoxDecoration(color: Colors.white),
+            ),
+            _fullscreenBtn(index),
+          ],
+        );
+
       case _MediaType.document:
         if (isLoading) return _loadingPlaceholder(context.l10n.t('loadingDoc'));
+        if (Platform.isIOS) {
+          if (hasErr) return _errorPlaceholder(index);
+          final document = _documentControllers[index];
+          if (document == null) {
+            return _loadingPlaceholder(context.l10n.t('loadingDoc'));
+          }
+          return Stack(
+            children: [
+              WebViewWidget(controller: document),
+              _fullscreenBtn(index),
+            ],
+          );
+        }
         final mat = state.materials[index];
         final cachedDoc = mat.cachedPath ?? '';
         final isDocCached =
@@ -770,6 +890,7 @@ class _MaterialViewerScreenState extends ConsumerState<MaterialViewerScreen> {
         const SizedBox(height: 16),
         TextButton(
           onPressed: () {
+            _autoRetried.remove(index);
             _viewModel.retry(index);
             _prepare(index);
           },
