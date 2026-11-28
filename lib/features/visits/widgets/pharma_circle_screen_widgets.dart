@@ -146,29 +146,16 @@ extension _PharmaCircleScreenUi on _PharmaCircleScreenState {
                                           color: AppColors.primaryText,
                                         ),
                                       ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        drug.manufacturer.isNotEmpty
-                                            ? context.l10n.t(
-                                                'mfrMaterialsN',
-                                                args: {
-                                                  'mfr': drug.manufacturer,
-                                                  'count':
-                                                      '${drug.documentsCount}',
-                                                },
-                                              )
-                                            : context.l10n.t(
-                                                'materialsCountN',
-                                                args: {
-                                                  'count':
-                                                      '${drug.documentsCount}',
-                                                },
-                                              ),
-                                        style: GoogleFonts.manrope(
-                                          fontSize: 12,
-                                          color: AppColors.secondaryText,
+                                      if (drug.manufacturer.isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          drug.manufacturer,
+                                          style: GoogleFonts.manrope(
+                                            fontSize: 12,
+                                            color: AppColors.secondaryText,
+                                          ),
                                         ),
-                                      ),
+                                      ],
                                     ],
                                   ),
                                 ),
